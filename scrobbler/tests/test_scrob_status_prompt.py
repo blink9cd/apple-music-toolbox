@@ -48,7 +48,12 @@ class PromptWaitingTest(PromptCase):
         self.asked(11)
         (reason,) = self.reasons()
         self.assertEqual(reason.kind, _ATTENTION)
-        for word in ("Automation prompt for Music", "11 s", "screen"):
+        for word in (
+            "Music has not answered for 11 s",
+            "permission prompt",
+            "stuck",
+            "front",
+        ):
             self.assertIn(word, reason.text)
 
     def test_a_request_at_the_limit_is_healthy(self) -> None:
@@ -63,7 +68,7 @@ class PromptWaitingTest(PromptCase):
         self.asked(45)
         (line,) = scrob_status.session_lines(self.kit.host, self.kit.layout)
         self.assertTrue(line.startswith("Listensmith Scrobbler: needs attention -- "))
-        self.assertIn("Automation prompt for Music has waited 45 s", line)
+        self.assertIn("Music has not answered for 45 s", line)
         self.assertTrue(line.endswith("; details: scrobbler.py status"), line)
 
     def test_a_stopped_app_gives_its_heartbeat_reason_alone(self) -> None:
@@ -84,7 +89,7 @@ class PromptWaitingTest(PromptCase):
             automation_asked_at=self.kit.clock.wall - 60,
         )
         (reason,) = self.reasons()
-        self.assertIn("Automation prompt for Music has waited 60 s", reason.text)
+        self.assertIn("Music has not answered for 60 s", reason.text)
 
 
 class PromptFieldTest(PromptCase):

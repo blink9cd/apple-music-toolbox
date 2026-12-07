@@ -5,20 +5,20 @@ Music.app and submits each listen to the store; this file is the command line th
 manages it. Both read one layout file, ``layout.json`` beside this file, through
 `scrob_layout` here and through constants a Swift test holds equal to it there.
 
-The commands are ``version``, ``build``, ``install``, ``uninstall`` and ``status``; what
+The commands are ``version``, ``build``, ``install``, ``uninstall``, and ``status``; what
 each does is in ``scrobbler.md`` and in the modules under ``src/`` that hold it:
 `scrob_bundle` (build and sign), `scrob_agent` (install and uninstall), `scrob_status`
-(status and the session check), `scrob_host` (the process facts every command reads)
-and `scrob_layout` (the names and paths); the generic steps the first three call are
-signed_app's, beside this tool's folder. A refusal is one ``ERROR:`` line and exit 2; a
-build, sign or launchd step that fails, or any other ``OSError``, is one ``ERROR:``
-line and exit 1, never a traceback.
+(status and the session check), `scrob_status_json` (status's JSON form), `scrob_host`
+(the process facts every command reads), and `scrob_layout` (the names and paths);
+the generic steps the first three call are signed_app's, a shared library. A
+refusal is one ``ERROR:`` line and exit 2; a build, sign, or launchd step that fails, or
+any other ``OSError``, is one ``ERROR:`` line and exit 1, never a traceback.
 
 Importing this module puts the private modules, under ``src/``, on ``sys.path``, then
 the shared libraries, each at one fixed place directly under the project root, beside
 this tool's folder.
-signed_app, this project's own library of the generic build, sign and install steps, is
-one of them.
+signed_app, the shared library of the generic build, sign, and install steps, is one
+of them.
 
 Entry point assumptions: run as a script, or imported for `main`.
 """
@@ -26,6 +26,7 @@ Entry point assumptions: run as a script, or imported for `main`.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -63,6 +64,7 @@ import scrob_bundle  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_host  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_layout  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_status  # noqa: E402 - import follows the sys.path bootstrap above
+import scrob_status_json  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
 
 #: The layout file every command reads; a test points it elsewhere.
@@ -74,8 +76,9 @@ EXIT_CANNOT: Final = 2
 #: Every parser's epilog: what the tool needs.
 _EPILOG: Final = (
     "Prerequisites: the Python release requires-python names in the project's "
-    "pyproject.toml, and macOS 14 or later. build and install need the Swift toolchain "
-    "and codesign; build --sign and install need a signing identity in the signing "
+    "pyproject.toml, and macOS 14 or later. build and install need the Swift toolchain, "
+    "Inkscape for the app icon (on PATH, through $INKSCAPE, or as the macOS app), and codesign; "
+    "build --sign and install need a signing identity in the signing "
     "setting file layout.json names, outside every checkout. Run install from the "
     "repository's main checkout, never a linked worktree; see scrobbler.md."
 )
@@ -91,8 +94,11 @@ Handler = Callable[[argparse.Namespace, HostSource], int]
 
 
 def real_host() -> scrob_host.Host:  # pragma: no cover - the real host seam
-    """This process's host, with this file as the entry script."""
-    return scrob_host.real_host(Path(__file__).resolve())
+    """This process's host, with this file as the entry script.
+
+    Its fstab is the one `scrob_agent` routes a live install from.
+    """
+    return scrob_host.real_host(Path(__file__).resolve(), fstab=scrob_agent.LIVE_FSTAB)
 
 
 def run_version(_args: argparse.Namespace, _host: HostSource) -> int:
@@ -108,7 +114,7 @@ def run_build(args: argparse.Namespace, host: HostSource) -> int:
 
 
 def run_install(_args: argparse.Namespace, host: HostSource) -> int:
-    """Build, sign and install the app and its agent, confirmed started."""
+    """Build, sign, and install the app and its agent, confirmed started."""
     return scrob_agent.install(host(), scrob_layout.load_layout(LAYOUT_FILE))
 
 
@@ -119,7 +125,10 @@ def run_uninstall(_args: argparse.Namespace, host: HostSource) -> int:
 
 
 def run_status(args: argparse.Namespace, host: HostSource) -> int:
-    """Print the health report, or with --session-check the session lines, exit 0."""
+    """Print the health report, as text or one JSON object, and exit by it.
+
+    With --session-check, print the session lines instead and exit 0.
+    """
     built = host()
     if args.session_check:
         for line in _session_lines(built):
@@ -127,6 +136,9 @@ def run_status(args: argparse.Namespace, host: HostSource) -> int:
         return 0
     layout = scrob_layout.load_layout(LAYOUT_FILE)
     report = scrob_status.gather_status(built, layout)
+    if args.json:
+        print(json.dumps(scrob_status_json.report_json(report)), file=built.out)
+        return report.exit_code
     for line in scrob_status.format_lines(report):
         print(line, file=built.out)
     return report.exit_code
@@ -197,7 +209,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     _subparser(
         commands,
         "install",
-        "build, sign and install the app and its LaunchAgent",
+        "build, sign, and install the app and its LaunchAgent",
         run_install,
     )
     _subparser(
@@ -207,10 +219,17 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         run_uninstall,
     )
     status = _subparser(commands, "status", "report the scrobbler's health", run_status)
-    status.add_argument(
+    # One form is for a person and one for a program, so argparse refuses the pair.
+    forms = status.add_mutually_exclusive_group()
+    forms.add_argument(
         "--session-check",
         action="store_true",
         help="print one line per problem and nothing when healthy; always exit 0",
+    )
+    forms.add_argument(
+        "--json",
+        action="store_true",
+        help="print the health as one JSON object, for a program; same exit codes",
     )
     return parser
 

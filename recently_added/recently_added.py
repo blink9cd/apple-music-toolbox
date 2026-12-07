@@ -246,6 +246,7 @@ def _unescape_field(text: str) -> str:
     return _ESCAPE.sub(lambda found: _ESCAPES[found.group(0)], text)
 
 
+# fuzz-target
 def _rank_albums(text: str, count: int, *, today: dt.date) -> list[AlbumRef]:
     """Collapse Music.app's per-track rows into per-album ones, then rank.
 

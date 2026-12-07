@@ -15,7 +15,7 @@ own names, so a suite reads them all from this module.
 
 Entry point assumptions: imported only, by the suites in this folder; importing it puts
 the runner's modules and its shared libraries on `sys.path` through `runner.py`, and
-signed_app's fixtures, beside this tool's folder, through their own folder.
+signed_app's fixtures through the folder that bootstrap found signed_app in.
 """
 
 from __future__ import annotations
@@ -30,10 +30,13 @@ from pathlib import Path
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT))
-# signed_app's fixtures, in the folder beside this tool's in the project root.
-sys.path.insert(0, str(_TOOL_ROOT.parent / "signed_app" / "tests"))
 
 import runner  # noqa: E402, F401 - puts src/ and the shared libraries on sys.path
+import signed_app  # noqa: E402 - on sys.path once runner is imported
+
+# signed_app's fixtures, in the tests/ folder of the signed_app runner.py found.
+sys.path.insert(0, str(Path(signed_app.__file__).resolve().parent / "tests"))
+
 from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstrap above
     ABSENT_RC,
     BUILT_BYTES,

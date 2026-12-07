@@ -136,4 +136,4 @@ def apply_markers(
 
 def _shown(path: Path, root: Path) -> str:
     """*path* relative to the package root, for a finding."""
-    return os.path.relpath(path, root)
+    return Path(os.path.relpath(path, root)).as_posix()

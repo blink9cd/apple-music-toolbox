@@ -14,7 +14,7 @@ let liveSwitchOn = ProcessInfo.processInfo.environment["RUNNER_LIVE"] == "1"
 func runLive(_ argv: [String]) throws -> Int32 {
   let spawner = PosixSpawner()
   defer { spawner.forwarder.disarm() }
-  let pid = try spawner.spawn(argv)
+  let pid = try spawner.spawn(argv, environment: PosixSpawner.inheritedEnvironment())
   return ExitStatus.code(waitStatus: spawner.wait(pid))
 }
 
@@ -53,7 +53,9 @@ func runLive(_ argv: [String]) throws -> Int32 {
   func aSigtermToTheRunnerIsForwardedToTheChild() throws {
     let spawner = PosixSpawner()
     defer { spawner.forwarder.disarm() }
-    let pid = try spawner.spawn(["/bin/sh", "-c", "sleep \(Int(Self.childSeconds))"])
+    let pid = try spawner.spawn(
+      ["/bin/sh", "-c", "sleep \(Int(Self.childSeconds))"],
+      environment: PosixSpawner.inheritedEnvironment())
     let started = Date()
     // To this (the runner's) process: armed, it is ignored here and relayed to the child.
     kill(getpid(), SIGTERM)
@@ -77,7 +79,9 @@ func runLive(_ argv: [String]) throws -> Int32 {
     #expect(early.pendingSignals == [SIGHUP])
     let spawner = PosixSpawner()
     defer { spawner.forwarder.disarm() }
-    let pid = try spawner.spawn(["/bin/sh", "-c", "sleep \(Int(Self.childSeconds))"])
+    let pid = try spawner.spawn(
+      ["/bin/sh", "-c", "sleep \(Int(Self.childSeconds))"],
+      environment: PosixSpawner.inheritedEnvironment())
     early.target(pid)
     #expect(ExitStatus.code(waitStatus: spawner.wait(pid)) == 128 + SIGHUP)
     #expect(early.pendingSignals.isEmpty)

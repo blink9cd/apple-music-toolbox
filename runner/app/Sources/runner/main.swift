@@ -7,7 +7,9 @@ import RunnerLive
 
 exit(
   Supervisor.run(
-    arguments: Array(CommandLine.arguments.dropFirst()),
+    Launch(
+      arguments: Array(CommandLine.arguments.dropFirst()),
+      environment: PosixSpawner.inheritedEnvironment()),
     allowlist: {
       Allowlist(infoValue: Bundle.main.object(forInfoDictionaryKey: Allowlist.infoKey))
     },

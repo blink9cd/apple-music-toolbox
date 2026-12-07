@@ -37,7 +37,7 @@ of the author happened to do that day, and the one with no cleanup stranded a
 One difference was given up rather than kept, and it is recorded here because it
 was deliberate on both sides. Two of the copies named their staging suffix after
 their tool, so a leftover from a killed run said what had written it. Every caller now shares `STAGING_SUFFIX`. What identifies a leftover
-is the target's own name, which sits in the middle of the staging name — so it
+is the target's own name, which sits in the middle of the staging name, so it
 still says what it was going to _be_, just not who was writing it. A per-caller
 suffix would put back into this module exactly the per-tool variation it exists
 to remove, and the cleanup here is wide enough (`BaseException`, so an interrupt
@@ -270,7 +270,7 @@ above).
   one filesystem; across a mount boundary it quietly becomes a copy, which is
   the very window this closes.
 - **`fsync` before the rename.** The rename's atomicity says nothing about
-  durability — a crash afterwards could otherwise publish an empty file under
+  durability: a crash afterwards could otherwise publish an empty file under
   the target's name.
 - **The mode set on the descriptor.** `mkstemp` creates at 0600 and the rename
   carries that through, so four writers were publishing files no server
@@ -305,7 +305,7 @@ the staging-mode suite does, never that one alone.
 
 A new file under `PRESERVE` is the case a umask can still hide. No mode is set
 on it: it is created at 0666 and the umask reduces it, which under the
-usual 0022 lands on 0644 — the right answer for the wrong reason.
+usual 0022 lands on 0644, the right answer for the wrong reason.
 A hardcoded mode would give the same answer there. So compare that file with a
 plain write under more than one umask, as `test_atomic_write.py` does, and do
 not assert a published mode from a scratch directory that has not set its

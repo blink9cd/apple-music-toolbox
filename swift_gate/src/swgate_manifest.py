@@ -81,7 +81,8 @@ def parse_dump_package(text: str) -> PackageFacts:  # fuzz-target
     """The :class:`PackageFacts` in a dump-package JSON document."""
     try:
         data = json.loads(text)
-    except ValueError as exc:
+    # RecursionError: nesting too deep for the parser is as unreadable as bad JSON.
+    except (ValueError, RecursionError) as exc:
         raise ParseError(f"dump-package output is not JSON: {exc}") from exc
     try:
         return _facts_from(_as_dict(data, "output"))

@@ -22,16 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _app_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import app_install  # noqa: E402 - on sys.path once _app_fixtures is imported
 
-if sys.platform == "win32":
-    # POSIX only, as a signed app is.
-    raise unittest.SkipTest("a signed app runs on macOS only")  # pragma: only-on win32
-
 #: The invented entry script, below the invented checkout.
 _SCRIPT = "invented_tool/invented_tool.py"
 #: A pid no process holds.
 _DEAD_PID = fx.DEAD_PID
-#: Why the real exchange is skipped elsewhere.
-_NOT_MACOS = "renamex_np is macOS's own call"
+#: Why the real exchange is skipped on Windows.
+_POSIX_EXCHANGE = "atomic path exchange uses POSIX renamex_np or renameat2"
+#: Why POSIX process-liveness tests skip on Windows.
+_POSIX_KILL = "pid_is_alive uses POSIX kill(pid, 0)"
 
 
 def _temporary_root(test: unittest.TestCase) -> Path:
@@ -106,9 +104,12 @@ class SwapInTest(unittest.TestCase):
         def same(first: Path, second: Path) -> bool:
             return first == spelled and second == self.final
 
-        app_install.swap_in(
-            self.staged, self.final, exchange=mock.Mock(), same_entry=same
-        )
+        # Remove the empty placeholder during exchange so renaming `spelled` onto
+        # `final` works on Windows too (where Path.rename refuses an existing target).
+        def exchange(_staged: Path, final: Path) -> None:
+            final.rmdir()
+
+        app_install.swap_in(self.staged, self.final, exchange=exchange, same_entry=same)
         names = sorted(p.name for p in self.root.iterdir())
         self.assertEqual(names, ["final.app", "staging"])
         self.assertTrue((self.final / "new").is_file())
@@ -130,7 +131,7 @@ class SwapInTest(unittest.TestCase):
         link.symlink_to(self.final)
         self.assertFalse(app_install.same_entry(link, self.final))
 
-    @unittest.skipUnless(sys.platform == "darwin", _NOT_MACOS)
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     @unittest.skipUnless(fx.CASE_INSENSITIVE_TMP, fx.CASE_SENSITIVE_REASON)
     def test_a_real_case_only_upgrade_ends_with_the_exact_name(self) -> None:
         old = _folder_with(self.root / self.final.name.swapcase(), "old")
@@ -140,7 +141,7 @@ class SwapInTest(unittest.TestCase):
         self.assertNotIn(old.name, names)
         self.assertEqual([p.name for p in self.final.iterdir()], ["new"])
 
-    @unittest.skipUnless(sys.platform == "darwin", _NOT_MACOS)
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     def test_a_real_upgrade_leaves_the_old_bundle_at_the_staged_path(self) -> None:
         _folder_with(self.final, "old")
         app_install.swap_in(self.staged, self.final)
@@ -149,7 +150,7 @@ class SwapInTest(unittest.TestCase):
 
 
 class ExchangePathsTest(unittest.TestCase):
-    """`exchange_paths`: `renamex_np` with `RENAME_SWAP`, its failure an OSError."""
+    """`exchange_paths`: `renamex_np` or `renameat2`, its failure an OSError."""
 
     def setUp(self) -> None:
         self.root = _temporary_root(self)
@@ -159,13 +160,13 @@ class ExchangePathsTest(unittest.TestCase):
     def test_the_flag_is_rename_swap(self) -> None:
         self.assertEqual(app_install.RENAME_SWAP, 0x00000002)
 
-    @unittest.skipUnless(sys.platform == "darwin", _NOT_MACOS)
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     def test_a_real_exchange_swaps_two_folders(self) -> None:
         app_install.exchange_paths(self.first, self.second)
         self.assertEqual([p.name for p in self.first.iterdir()], ["two"])
         self.assertEqual([p.name for p in self.second.iterdir()], ["one"])
 
-    @unittest.skipUnless(sys.platform == "darwin", _NOT_MACOS)
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     def test_a_real_exchange_with_an_absent_path_fails_and_moves_nothing(
         self,
     ) -> None:
@@ -185,6 +186,7 @@ class ExchangePathsTest(unittest.TestCase):
 
         return SimpleNamespace(renamex_np=renamex_np), calls
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     def test_the_call_passes_both_paths_and_the_flag(self) -> None:
         libc, calls = self.fake_libc(0)
         with mock.patch.object(app_install.ctypes, "CDLL", return_value=libc) as cdll:
@@ -198,6 +200,7 @@ class ExchangePathsTest(unittest.TestCase):
         self.assertEqual(call.argtypes, argtypes)
         self.assertIs(call.restype, ctypes.c_int)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
     def test_a_nonzero_return_is_the_os_error_errno_names(self) -> None:
         libc, _ = self.fake_libc(-1)
         with (
@@ -213,7 +216,79 @@ class ExchangePathsTest(unittest.TestCase):
         self.assertEqual(caught.exception.filename, str(self.first))
         self.assertEqual(caught.exception.filename2, str(self.second))
 
+    def fake_linux_libc(self, returned: int) -> tuple[SimpleNamespace, list[tuple]]:
+        """A C library with Linux's `renameat2` only (no `renamex_np`)."""
+        calls: list[tuple] = []
 
+        def renameat2(*args: object) -> int:
+            calls.append(args)
+            return returned
+
+        return SimpleNamespace(renameat2=renameat2), calls
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
+    def test_linux_libc_uses_renameat2_with_rename_exchange(self) -> None:
+        libc, calls = self.fake_linux_libc(0)
+        with mock.patch.object(app_install.ctypes, "CDLL", return_value=libc) as cdll:
+            app_install.exchange_paths(self.first, self.second)
+        cdll.assert_called_once_with(None, use_errno=True)
+        expected = (
+            app_install._LINUX_AT_FDCWD,
+            os.fsencode(self.first),
+            app_install._LINUX_AT_FDCWD,
+            os.fsencode(self.second),
+            app_install._RENAME_EXCHANGE,
+        )
+        self.assertEqual(calls, [expected])
+        call = libc.renameat2
+        argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        self.assertEqual(call.argtypes, argtypes)
+        self.assertIs(call.restype, ctypes.c_int)
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
+    def test_a_nonzero_renameat2_return_is_the_os_error_errno_names(self) -> None:
+        libc, _ = self.fake_linux_libc(-1)
+        with (
+            mock.patch.object(app_install.ctypes, "CDLL", return_value=libc),
+            mock.patch.object(
+                app_install.ctypes, "get_errno", return_value=errno.EXDEV
+            ),
+            self.assertRaises(OSError) as caught,
+        ):
+            app_install.exchange_paths(self.first, self.second)
+        self.assertEqual(caught.exception.errno, errno.EXDEV)
+        self.assertEqual(caught.exception.filename, str(self.first))
+        self.assertEqual(caught.exception.filename2, str(self.second))
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_EXCHANGE)
+    def test_a_libc_with_neither_call_raises_enosys(self) -> None:
+        with (
+            mock.patch.object(
+                app_install.ctypes, "CDLL", return_value=SimpleNamespace()
+            ),
+            self.assertRaises(OSError) as caught,
+        ):
+            app_install.exchange_paths(self.first, self.second)
+        self.assertEqual(caught.exception.errno, errno.ENOSYS)
+        self.assertEqual(caught.exception.filename, str(self.first))
+        self.assertEqual(caught.exception.filename2, str(self.second))
+
+    def test_win32_exchange_paths_raises_enosys(self) -> None:
+        with (
+            mock.patch.object(app_install.sys, "platform", "win32"),
+            self.assertRaises(OSError) as caught,
+        ):
+            app_install.exchange_paths(self.first, self.second)
+        self.assertEqual(caught.exception.errno, errno.ENOSYS)
+
+
+@unittest.skipIf(sys.platform == "win32", _POSIX_KILL)
 class PidIsAliveTest(unittest.TestCase):
     """`pid_is_alive`: `kill(pid, 0)`, read as alive unless no such process exists."""
 
@@ -319,6 +394,7 @@ class SweepStaleWorkTest(unittest.TestCase):
         self.assertIn("PermissionError", warning)
         self.assertTrue(stuck.is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_KILL)
     def test_the_real_liveness_check_is_the_default(self) -> None:
         dead = self.make(f".staging-{_DEAD_PID}")
         live = self.make(f".staging-{os.getpid()}")

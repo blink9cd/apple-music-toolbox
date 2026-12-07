@@ -15,7 +15,8 @@ one, is deleted, a failure to delete it being its own warning since the new app 
 already in place. A copy of the app left under an
 earlier folder name, found by its bundle id and told from the new one by the entry it
 names, never its spelling, is removed the same way. The agent is then
-loaded through `launchd_agent`, whose read-back confirms launchd loaded it. Last, it confirms the app
+loaded through `launchd_agent`, whose read-back confirms launchd loaded it; its plist
+carries `agent_environment`'s answer beside PATH. Last, it confirms the app
 itself started: it polls `status.json` until its `started_at` is newer than the moment
 the old agent was stopped, inside a 30 s deadline with waits escalating from 0.5 s to
 4 s, and exits 1 when it never is. Taking that moment after the stop, not before the
@@ -40,7 +41,7 @@ from __future__ import annotations
 
 import plistlib
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -68,12 +69,30 @@ CONFIRM_DEADLINE_S: Final = 30.0
 CONFIRM_WAITS_S: Final = (0.5, 1.0, 2.0, 4.0)
 
 
-def agent_plist(layout: Layout, paths: ScrobPaths) -> bytes:
+#: The fstab the real host hands `agent_environment`: none, as nothing is routed here.
+LIVE_FSTAB: Path | None = None
+
+
+def agent_environment(home: Path, fstab: Path | None) -> dict[str, str]:
+    """What the agent's plist sets beside PATH: none.
+
+    `home` and `fstab` are the host's, handed in by install; neither is read. It stays as
+    the one place a further variable would be added.
+    """
+    return {}
+
+
+def agent_plist(
+    layout: Layout, paths: ScrobPaths, environment: Mapping[str, str]
+) -> bytes:
     """The agent's plist: the installed app's `run`, from the data folder.
 
     launchd restarts it only after a failed exit or a crash: the app exits 0 on a refusal
     no restart can cure (a data folder it may not use), so such a refusal ends instead of
-    restarting every throttle interval with a line in err.log each time.
+    restarting every throttle interval with a line in err.log each time. It runs at
+    `Standard` priority, not launchd's throttled `Background`: the live page waits on its
+    now-playing posts, and lags behind the playing track while a busy machine throttles it.
+    `environment` is what it sets beside PATH.
     """
     executable = scrob_bundle.bundle_executable(paths.app_bundle, layout)
     return launchd_agent.build_keepalive_plist(
@@ -83,6 +102,9 @@ def agent_plist(layout: Layout, paths: ScrobPaths) -> bytes:
         log_paths=(str(paths.out_log), str(paths.err_log)),
         path_value=PATH_VALUE,
         keep_alive=launchd_agent.RESTART_AFTER_FAILURE,
+        process_type=launchd_agent.PROCESS_TYPE_STANDARD,
+        environment=environment,
+        apps=(layout.bundle_id,),
     )
 
 
@@ -268,7 +290,7 @@ def _replace_agent(
         host.launchctl,
         label=layout.launchd_label,
         plist_path=paths.launch_agent_plist,
-        plist=agent_plist(layout, paths),
+        plist=agent_plist(layout, paths, agent_environment(host.home, host.fstab)),
     )
     return stopped
 

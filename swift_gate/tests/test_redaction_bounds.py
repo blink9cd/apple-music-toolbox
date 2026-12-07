@@ -13,7 +13,7 @@ import re
 import time
 import unittest
 
-# Test support, not suites: the sys.path bootstrap, and the earlier redaction as it landed.
+# Test support, not suites: the sys.path bootstrap, and the earlier redaction, frozen.
 import _fixtures  # noqa: F401 - imported for its sys.path inserts, which the next lines need
 import _redact_baseline
 from hypothesis import HealthCheck, given, settings

@@ -83,6 +83,15 @@ class ParseTest(unittest.TestCase):
     def test_empty_text_holds_nothing(self) -> None:
         self.assertEqual(pl.parse_listing(""), pl.Listing((), ()))
 
+    def test_oversized_integer_fields_land_in_unparsed_without_crashing(self) -> None:
+        # Regression: >4300 ASCII digits must not hit int_max_str_digits ValueError.
+        huge = "1" * 4301
+        huge_links = f"-rw-r--r-- {huge} mobile mobile 10 26 Oct 2026 13:01:02 A.mp3"
+        huge_size = f"-rw-r--r-- 1 mobile mobile {huge} 26 Oct 2026 13:01:02 B.mp3"
+        listing = pl.parse_listing(f"{huge_links}\n{huge_size}\n")
+        self.assertEqual(listing.entries, ())
+        self.assertEqual(listing.unparsed, (huge_links, huge_size))
+
     @given(st.text())
     def test_fuzz_parse_listing(self, text: str) -> None:
         listing = pl.parse_listing(text)

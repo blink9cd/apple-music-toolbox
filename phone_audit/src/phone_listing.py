@@ -26,9 +26,11 @@ from dataclasses import dataclass
 FILE_KIND = "-"
 DIR_KIND = "d"
 #: One entry's line. The month is the C library's abbreviated name, so any non-space run.
+#: Digit widths are bounded so an oversized field never hits CPython's int_max_str_digits
+#: limit and instead lands in ``Listing.unparsed``.
 _LINE = re.compile(
     r"(?P<mode>drwxr-xr-x|lrwxrwxrwx|[-fbcs]rw-r--r--)"
-    r" +(?P<links>\d+) mobile mobile +(?P<size>\d+)"
+    r" +(?P<links>[0-9]{1,10}) mobile mobile +(?P<size>[0-9]{1,19})"
     r" \d{2} \S+ \d{4} \d{2}:\d{2}:\d{2} (?P<name>.+)",
     re.ASCII,
 )

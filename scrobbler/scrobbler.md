@@ -192,7 +192,10 @@ straight to `refused/` with the fixed finding above. It counts in `refused_count
 `last_queued_at` and no `last_send_error`, and is never sent.
 
 `status.json` is written at start and every 30 s whether or not anything plays, so its
-heartbeat means the app is alive. It is also written when a request for Automation is
+heartbeat means the app is alive. The start writes it twice: first before Music.app is
+asked anything, so `install` sees the start at once however slow asking turns out to be,
+with `music_running` false since nothing has looked yet, and again once the start is done,
+saying what it found. It is also written when a request for Automation is
 left waiting, when that request's answer arrives, and when Music.app quitting gives the
 request up, so the pending time below is never stale by a heartbeat. The one exception
 is a request made after a denial, or after a request that failed: it is made
@@ -311,6 +314,10 @@ however it ends.
   or at the data folder included, so nothing is made through one): one line,
   `the instance lock file could not be opened`, and exit 0.
 
+The launch agent runs the app with `ProcessType` `Standard`, not launchd's default
+`Background`: the live page waits on its now-playing posts, and a `Background` app is
+throttled while the machine is busy, so the page lagged behind the playing track.
+
 The launch agent restarts the app only after a failed exit or a crash, at most once every
 10 s (its plist's `KeepAlive` is `{SuccessfulExit: false}`). The app exits 1 on a failure a
 fresh copy may get past, and 0 on a refusal no restart can cure, so a refusal ends instead
@@ -373,7 +380,9 @@ Privacy & Security > Automation clears it.
 
 While a request waits, `status.json` carries when it began in `automation_asked_at`, and
 `status` reports one that has waited longer than 10 s: a prompt nobody has answered would
-otherwise read as healthy, since nothing is denied and the heartbeat goes on. Two
+otherwise read as healthy, since nothing is denied and the heartbeat goes on. A Music that
+has hung leaves the request waiting just the same, and the app cannot tell the two apart,
+so the reason names both and says to bring Music to the front. Two
 exceptions: a request made after a denial or a failed request reaches the file only at
 the next heartbeat (*The files it writes* above), and a stopped app's request is
 not reported, since the stale heartbeat is the one reason given (*status* below). Each
@@ -445,13 +454,14 @@ exit 1, never a traceback.
 | `build --out DIR [--sign]` | builds and assembles the bundle in `DIR`; with `--sign`, signs and verifies it | 0 built, 1 failed, 2 refused |
 | `install` | builds, signs and verifies the app, swaps it into the data folder, loads its LaunchAgent, and waits for the app to report its start | 0 started, 1 failed or never started, 2 refused |
 | `uninstall` | unloads the LaunchAgent and removes its plist; keeps the app, the queue, the state and the config | 0, 1 when launchd will not settle, 2 refused |
-| `status [--session-check]` | the health report below | 0 healthy, 1 needs attention, 2 cannot judge or not installed |
+| `status [--session-check \| --json]` | the health report below | 0 healthy, 1 needs attention, 2 cannot judge or not installed |
 
 | Option | Command | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `--out DIR` | `build` | yes | none | the folder to assemble `Listensmith Scrobbler.app` in; one already holding the bundle is refused, never overwritten |
 | `--sign` | `build` | no | off | sign the bundle with the configured identity, then verify it strictly |
 | `--session-check` | `status` | no | off | one line per problem, nothing when healthy or not installed, always exit 0 |
+| `--json` | `status` | no | off | the health report as one JSON object, for a program; the same exit codes; not with `--session-check` |
 
 ### build
 
@@ -472,8 +482,13 @@ cannot read (left at mode 000, say) is named and refused, by `build --out` and `
 alike, rather than chmodded back: restore it with `chmod 700` on the named folder. The
 scratch folder stays between builds: it is SwiftPM's
 incremental cache. SwiftPM is asked where it put the product (`--show-bin-path`) rather than the
-layout being assumed. Inside the bundle's Contents folder are the executable, in MacOS, and Info.plist;
-the property list names the bundle ID, the display name, the executable, the layout's
+layout being assumed. Inside the bundle's Contents folder are the executable, in MacOS, Info.plist, and the app icon,
+`AppIcon.icns` in the bundle's `Resources` folder, which `build` makes from the committed drawings in `icon/`
+(`app-icon.svg`, with `app-icon-small.svg` for the smallest sizes) through signed_app's
+`app_icon`. That step runs Inkscape, `sips`, and `iconutil`, so Inkscape is a prerequisite
+(found through `$INKSCAPE`, then on `PATH`, then as the macOS app); a missing or failing tool is a build
+failure naming it. The icon is built into the private scratch folder, never the output
+folder. The property list names `CFBundleIconFile`, the bundle ID, the display name, the executable, the layout's
 version, macOS 14.0 as the floor, `LSUIElement` (no Dock icon), and the text macOS shows
 when the app first asks to read Music.app. It holds no signing value.
 
@@ -527,12 +542,15 @@ swift_gate's redaction, which scrubs certificate names and team IDs, before it i
    the signing identity, so a rename keeps the grant.
 6. Writes the agent's plist (the installed app's executable with `run`, restarted only
    after a failed exit or a crash, from the data folder, logging to out.log and err.log in its logs folder, `PATH` `/usr/bin:/bin`)
-   and loads it, confirmed by launchd's own read-back.
+   and loads it, confirmed by launchd's own read-back. The plist names the scrobbler's own app
+   (`AssociatedBundleIdentifiers`), so System Settings' Login Items lists the agent under it.
 7. Polls status.json, in the data folder's state folder, until the app reports a start
    newer than the moment the old agent was stopped, waiting 0.5, 1, 2, then 4 s between
    reads, for at most 30 s. That moment is taken after the stop, not before the build, so
-   a start the old app reported during a long build cannot pass for the new one's. An app
-   that never reports is exit 1, naming its error log.
+   a start the old app reported during a long build cannot pass for the new one's. The
+   app writes its start before it asks Music.app anything, so a slow running check or
+   permission request no longer holds that first write past the deadline. An app that
+   never reports is exit 1, naming its error log.
 
 A file-system failure on the way, such as a LaunchAgents folder that cannot be written, is
 one `ERROR:` line and exit 1.
@@ -556,7 +574,7 @@ app failing `codesign --verify --strict`; `status.json` missing, unreadable, a
 symbolic link or anything else not a regular file, over 64 KiB, not JSON (Infinity and
 NaN included), of another format, or
 holding a time that is not finite; a heartbeat older than 90 s; Automation denied; an
-Automation prompt that has waited longer than 10 s for an answer, with how long, unless the
+request to Music that has waited longer than 10 s for an answer (a prompt or a stuck Music), with how long, unless the
 heartbeat reason is given, since a stopped app's pending time is stale; any play the store refused; a
 last send error a retry cannot cure (`token refused`, `token unreadable: ...`,
 `config refused: ...`, `queue unreadable`, `queue unwritable`); and a queued play older than an hour, with the last send error.
@@ -584,6 +602,22 @@ folder written as `$HOME`, nothing when healthy or not installed, and always exi
 layout file it cannot trust is one `session check failed` line, naming no path. Every
 launchctl and codesign call it makes is clamped to one 20 s budget.
 
+`--json` is the Listensmith Monitor's form: the same report as exactly one JSON object
+on one line, exiting with the text form's code, in the shape every listensmith role's
+`status --json` prints (*The JSON form* in the store's `store.md`):
+
+```json
+{"format": 1, "tool": "scrobbler", "exit_code": 1, "verdict": "needs attention",
+ "summary": "<the first reason's text>", "rows": [["agent", "loaded"]],
+ "reasons": [{"kind": "needs attention", "text": "<the first reason's text>"}]}
+```
+
+`verdict` is the verdict line in lower case (`healthy`, `needs attention`,
+or `cannot judge`, not installed included); `summary` is the first reason's text, or
+`healthy` when there is none; `rows` and `reasons` are the text form's, in order.
+`src/scrob_status_json.py` builds it. `--json` with `--session-check` is refused
+(exit 2), since one is for a program and one for a person.
+
 ### Help
 
 ```text
@@ -595,7 +629,7 @@ positional arguments:
   COMMAND
     version    print the scrobbler's version
     build      build the app bundle, and with --sign sign it
-    install    build, sign and install the app and its LaunchAgent
+    install    build, sign, and install the app and its LaunchAgent
     uninstall  unload the LaunchAgent; keep the app, queue, state and config
     status     report the scrobbler's health
 
@@ -604,7 +638,8 @@ options:
 
 Prerequisites: the Python release requires-python names in the project's
 pyproject.toml, and macOS 14 or later. build and install need the Swift
-toolchain and codesign; build --sign and install need a signing identity in
+toolchain, Inkscape for the app icon (on PATH, through $INKSCAPE, or as the
+macOS app), and codesign; build --sign and install need a signing identity in
 the signing setting file layout.json names, outside every checkout. Run
 install from the repository's main checkout, never a linked worktree; see
 scrobbler.md.
@@ -629,7 +664,7 @@ For the person who installs it, once per Mac:
    this Mac. It never changes playback or your library."
 5. Run `scrobbler.py status`: `HEALTHY` with a recent heartbeat, and the backlog back at 0
    after the first send. While the prompt of step 4 is still unanswered it reads
-   `NEEDS ATTENTION` instead, naming the prompt and how long it has waited, once that is
+   `NEEDS ATTENTION` instead, saying Music has not answered and for how long, once that is
    more than 10 s.
 6. To hear about a problem without asking, run `scrobbler.py status --session-check` from
    a shell's startup file or a session-start hook: it prints nothing when healthy.
@@ -649,7 +684,7 @@ for a notice; it never controls playback and prints no track value. From the `ap
 folder:
 
 ```sh
-SCROBBLER_LIVE=1 swift test --scratch-path "$(mktemp -d)" --filter LiveSmokeTests
+SCROBBLER_LIVE=1 swift test --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/scrobbler.XXXXXX")" --filter LiveSmokeTests
 ```
 
 The outside `--scratch-path` keeps SwiftPM's `.build` out of the tree. Run it twice:
@@ -677,8 +712,8 @@ queue files the replay writes for it. `samples/README.md` has the trace format, 
 track exercises, and the commands; in short, from `samples/`:
 
 ```sh
-out="$(mktemp -d)"
-swift run --package-path ../app --scratch-path "$(mktemp -d)" scrobbler replay --trace trace.jsonl --out "$out"
+out="$(mktemp -d "${TMPDIR:-/tmp}/scrobbler.XXXXXX")"
+swift run --package-path ../app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/scrobbler.XXXXXX")" scrobbler replay --trace trace.jsonl --out "$out"
 diff -r expected "$out"
 ```
 

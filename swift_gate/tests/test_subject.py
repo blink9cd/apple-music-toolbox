@@ -13,7 +13,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _fixtures import FLOORPKG, StagedRunner, export_data, make_package, write
+from _fixtures import (
+    FLOORPKG,
+    StagedRunner,
+    export_data,
+    make_package,
+    unrouted,
+    write,
+)
 
 import swgate_stages
 import swgate_subject
@@ -29,6 +36,7 @@ def _main(argv: list[str], runner: StagedRunner) -> tuple[int, str, str]:
     with (
         mock.patch.object(swift_gate, "_run_swift", runner),
         mock.patch.object(swift_gate, "locate_swift", return_value="/usr/bin/swift"),
+        unrouted(),
         redirect_stdout(out),
         redirect_stderr(err),
     ):
@@ -98,11 +106,11 @@ class DiscoveryTests(unittest.TestCase):
     def test_a_nested_worktree_is_not_walked_but_its_sibling_is(self) -> None:
         """Regression: another checkout's package is not this tree's subject.
 
-        A linked worktree a tool keeps inside the primary checkout (here at
-        ``.claude/worktrees/<name>``) has a ``.git`` FILE at its top; gated from the
-        primary's root, its package would be built as this tree's own.
+        A linked worktree kept inside a checkout (here at ``nested/other-checkout``) has
+        a ``.git`` FILE at its top; gated from the checkout's root, its package would be
+        built as this tree's own. Pruned by that file, not by any folder's name.
         """
-        worktree = self.root / ".claude" / "worktrees" / "x"
+        worktree = self.root / "nested" / "other-checkout"
         write(worktree / ".git", "gitdir: elsewhere\n")
         make_package(worktree / "theirs")
         write(worktree / "loose.swift", "let x = 1\n")

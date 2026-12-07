@@ -73,6 +73,8 @@ _VENDORED = frozenset(
         "venv_prune",
         "nested_checkout",
         "tool_subdirs",
+        "inkscape_locate",
+        "signed_app",
     }
 )
 # Credentials the project reads but must never declare, each with its reason. A mapping,

@@ -47,7 +47,7 @@ class DefaultSeamsTest(unittest.TestCase):
             self.assertFalse(pc.default_is_dir(target))
 
     def test_read_text_decodes_as_utf8(self) -> None:
-        """Explicitly UTF-8, not the locale code page -- a pyproject may hold any text."""
+        """Explicitly UTF-8, not the locale code page: a pyproject may hold any text."""
         with TemporaryDirectory() as tmp:
             target = Path(tmp) / "pyproject.toml"
             target.write_bytes('name = "café"\n'.encode())

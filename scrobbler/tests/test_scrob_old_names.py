@@ -11,6 +11,7 @@ import plistlib
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -110,10 +111,13 @@ class OldNameSweepTest(AgentCase):
         self.app_starts()
         real_rmtree = scrob_agent.shutil.rmtree
 
-        def refuse_the_old_copy(path: Path, ignore_errors: bool = False) -> None:
+        def refuse_the_old_copy(
+            path: Path, ignore_errors: bool = False, **kwargs: Any
+        ) -> None:
             if Path(path) == old:
                 raise PermissionError("invented")
-            real_rmtree(path, ignore_errors=ignore_errors)
+            # The icon step's temporary folder also removes itself, with keywords.
+            real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
 
         with mock.patch.object(scrob_agent.shutil, "rmtree", refuse_the_old_copy):
             self.assertEqual(self.install(), 0)

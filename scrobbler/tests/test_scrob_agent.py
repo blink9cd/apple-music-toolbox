@@ -14,13 +14,16 @@ import stat
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _scrob_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
+import launchd_agent  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 import scrob_agent  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 import scrob_bundle  # noqa: E402 - on sys.path once _scrob_fixtures is imported
+import scrobbler  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 
 if sys.platform == "win32":
     # POSIX only, as the scrobbler is; also lets the win32 type-check skip os.geteuid.
@@ -160,11 +163,50 @@ class InstallOrderTest(AgentCase):
         self.assertEqual(plist["KeepAlive"], {"SuccessfulExit": False})
         self.assertEqual(plist["ThrottleInterval"], 10)
 
+    def test_the_agent_runs_at_standard_priority(self) -> None:
+        # The live page's track and position come only from the app's now-playing posts,
+        # so a Background agent, throttled while the machine is busy, makes the page lag.
+        self.app_starts()
+        self.install()
+        plist = plistlib.loads(self.kit.paths.launch_agent_plist.read_bytes())
+        self.assertEqual(plist["ProcessType"], "Standard")
+
     def test_the_identity_is_never_shown(self) -> None:
         self.app_starts()
         self.install()
         for secret in (fx.FAKE_IDENTITY, fx.FAKE_NAME, fx.FAKE_TEAM):
             self.assertNotIn(secret, self.kit.output())
+
+
+class ScratchRoutingTest(AgentCase):
+    """The agent carries no TMPDIR, whatever the injected fstab names."""
+
+    def environment(self, mount_point: Path) -> object:
+        """The installed plist's EnvironmentVariables, for an fstab at `mount_point`."""
+        # Beside the fake home, never the real /etc/fstab.
+        fstab = self.kit.home.parent / "fstab"
+        line = f"UUID=0000-1111 {mount_point} apfs rw,nobrowse\n"
+        fstab.write_text(line, encoding="utf-8", newline="\n")
+        self.app_starts()
+        scrob_agent.install(
+            dataclasses.replace(self.kit.host, fstab=fstab), self.kit.layout
+        )
+        plist = plistlib.loads(self.kit.paths.launch_agent_plist.read_bytes())
+        return plist["EnvironmentVariables"]
+
+    def test_the_agent_names_no_tmpdir_when_the_fstab_does_not(self) -> None:
+        other = self.kit.home / "workspace_files" / "worktrees"
+        self.assertEqual(self.environment(other), {"PATH": "/usr/bin:/bin"})
+
+
+class RealHostTest(unittest.TestCase):
+    """The real host hands install the fstab a live install routes from."""
+
+    def test_the_real_host_hands_install_the_live_fstab(self) -> None:
+        # Construction only, with launchctl's handle faked: nothing is installed or read.
+        with mock.patch.object(launchd_agent, "real_launchctl"):
+            host = scrobbler.real_host()
+        self.assertEqual(host.fstab, scrob_agent.LIVE_FSTAB)
 
 
 class InstallMessageTest(AgentCase):
@@ -312,11 +354,14 @@ class ReplaceSafetyTest(AgentCase):
         real_rmtree = scrob_agent.shutil.rmtree
         staging = self.kit.paths.data_dir / f".staging-{fx.PID}"
 
-        def refuse_the_staging(path: Path, ignore_errors: bool = False) -> None:
+        def refuse_the_staging(
+            path: Path, ignore_errors: bool = False, **kwargs: Any
+        ) -> None:
             # Only the removal after a swap that worked: it is the one not ignoring errors.
             if Path(path) == staging and not ignore_errors:
                 raise PermissionError("invented")
-            real_rmtree(path, ignore_errors=ignore_errors)
+            # The icon step's temporary folder also removes itself, with keywords.
+            real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
 
         with mock.patch.object(scrob_agent.shutil, "rmtree", refuse_the_staging):
             self.assertEqual(self.install(), 0)

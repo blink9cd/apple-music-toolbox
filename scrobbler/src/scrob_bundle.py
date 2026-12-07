@@ -5,8 +5,8 @@ entry script, into a private scratch folder inside the scrobbler's data folder (
 into the checkout, as swift_gate builds, and never under a shared temporary folder where
 another user could swap the product before it is signed), asks SwiftPM where it put the
 product rather than assuming the layout, and assembles ``<out>/<app name>/Contents/
-{MacOS/<executable>, Info.plist}``. With an identity it then signs the bundle and
-verifies the signature.
+{MacOS/<executable>, Info.plist, Resources/AppIcon.icns}``. With an identity it then
+signs the bundle and verifies the signature.
 
 The steps themselves are signed_app's (`app_bundle` builds, assembles and signs,
 `app_install.make_private` makes each private folder); this module supplies the
@@ -35,6 +35,7 @@ from types import MappingProxyType
 from typing import Final
 
 import app_bundle
+import app_icon
 import swgate_signing
 from app_bundle import BuildFailed, Refused, bundle_executable, verify_argv
 from app_install import make_private
@@ -44,12 +45,14 @@ from scrob_layout import Layout
 __all__ = [
     "APP_PACKAGE_DIRNAME",
     "AUTOMATION_PROMPT",
+    "ICON_DIR",
     "SCRATCH_DIRNAME",
     "BuildFailed",
     "Refused",
     "app_package",
     "assemble",
     "build_bundle",
+    "build_icon",
     "bundle_executable",
     "info_plist",
     "prepare_scratch",
@@ -64,6 +67,8 @@ __all__ = [
 APP_PACKAGE_DIRNAME: Final = "app"
 #: The folder inside the data folder every build scratches into.
 SCRATCH_DIRNAME: Final = ".scratch"
+#: The app's icon drawings, committed beside the entry script.
+ICON_DIR: Final = Path(__file__).resolve().parents[1] / "icon"
 #: How many hex digits of the package path's digest name its scratch folder.
 _SCRATCH_HASH_CHARS: Final = 16
 #: What macOS shows when the app first asks to read Music.app.
@@ -105,7 +110,12 @@ def info_plist(layout: Layout) -> bytes:
     return app_bundle.info_plist(
         layout,
         automation_prompt=AUTOMATION_PROMPT,
-        extra=MappingProxyType({"NSAppTransportSecurity": dict(_LOCAL_NETWORKING)}),
+        extra=MappingProxyType(
+            {
+                "NSAppTransportSecurity": dict(_LOCAL_NETWORKING),
+                "CFBundleIconFile": app_icon.ICON_FILE_KEY,
+            }
+        ),
     )
 
 
@@ -115,9 +125,24 @@ def swift_build(host: Host, layout: Layout) -> Path:
     return app_bundle.swift_build(host, app_package(host), scratch, layout.executable)
 
 
-def assemble(layout: Layout, out_dir: Path, built: Path) -> Path:
-    """Assemble the bundle in `out_dir` from the `built` executable; return the bundle."""
-    return app_bundle.assemble(layout, out_dir, built, info_plist(layout))
+def build_icon(host: Host, scratch: Path) -> Path:
+    """The app icon, built from the committed drawings into `scratch`; its path.
+
+    Raises BuildFailed when Inkscape, sips or iconutil fails or is missing.
+    """
+    return app_icon.build_icns(
+        ICON_DIR / "app-icon.svg",
+        scratch,
+        run=host.run,
+        small_svg=ICON_DIR / "app-icon-small.svg",
+    )
+
+
+def assemble(layout: Layout, out_dir: Path, built: Path, icns: Path) -> Path:
+    """Assemble the bundle in `out_dir` from the `built` executable and `icns`; return it."""
+    return app_bundle.assemble(
+        layout, out_dir, built, info_plist(layout), resources={app_icon.ICNS_NAME: icns}
+    )
 
 
 def read_identity(host: Host, layout: Layout) -> str:
@@ -125,14 +150,26 @@ def read_identity(host: Host, layout: Layout) -> str:
     return app_bundle.read_identity(host, layout.paths(host.home).signing_config)
 
 
+#: The app's entitlements, beside the entry script: the one a hardened app needs to send
+#: Apple events to Music.app.
+ENTITLEMENTS_FILENAME: Final = "entitlements.plist"
+
+
 def build_bundle(
     host: Host, layout: Layout, out_dir: Path, identity: str | None
 ) -> Path:
     """Build, assemble and, with an `identity`, sign and verify; return the bundle."""
     built = swift_build(host, layout)
-    bundle = assemble(layout, out_dir, built)
+    icns = build_icon(host, prepare_scratch(host, layout))
+    bundle = assemble(layout, out_dir, built, icns)
     if identity is not None:
-        app_bundle.sign_bundle(host, bundle, identity)
+        app_bundle.sign_bundle(
+            host,
+            bundle,
+            identity,
+            hardened_runtime=True,
+            entitlements=host.script.parent / ENTITLEMENTS_FILENAME,
+        )
     return bundle
 
 

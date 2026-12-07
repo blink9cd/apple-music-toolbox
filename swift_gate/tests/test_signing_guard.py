@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import unittest
 from collections.abc import Sequence
@@ -63,6 +64,16 @@ class CaseBypassTests(unittest.TestCase):
 
 class TargetRevParseTests(unittest.TestCase):
     """The target-side query: only "not a git repository" means no checkout."""
+
+    def test_a_failed_rev_parse_says_what_it_cannot_check(self) -> None:
+        git = FakeTool([("--show-toplevel", 128, "", "fatal: boom")])
+        with self.assertRaises(SigningConfigError) as ctx:
+            swgate_signing.checkout_roots(Path("/x"), git, timeout=5.0, home=Path("/h"))
+        self.assertEqual(
+            str(ctx.exception),
+            f"git rev-parse failed (rc 128) in {Path('/x')}, so "
+            f"{test_signing.UNCHECKED}: fatal: boom",
+        )
 
     def test_a_rev_parse_failure_other_than_not_a_repo_is_refused(self) -> None:
         for stderr in (DUBIOUS, "fatal: unable to read .git", ""):
@@ -337,7 +348,9 @@ class RenderPathTests(unittest.TestCase):
         home = Path("/h")
         self.assertEqual(swgate_signing.render_path(Path("/h/a/b"), home), "~/a/b")
         self.assertEqual(swgate_signing.render_path(Path("/h"), home), "~")
-        self.assertEqual(swgate_signing.render_path(Path("/x/a"), home), "/x/a")
+        self.assertEqual(
+            swgate_signing.render_path(Path("/x/a"), home), str(Path("/x/a"))
+        )
 
 
 class HomePathMessageTests(_HomeCase):
@@ -391,7 +404,7 @@ class HomePathStageTests(test_signing._SignCase):
             result = self.gate(self.runner(), Configured("Apple Development"))
         self.assertEqual(result.returncode, 1)
         self.assertNotIn(str(home), result.detail)
-        self.assertIn("~/Library/Keychains", result.detail)
+        self.assertIn(f"~/Library{os.sep}Keychains", result.detail)
         for secret in (TEAM_ID, OTHER_ID, "Example Person", "Other Person"):
             self.assertNotIn(secret, result.detail)
 

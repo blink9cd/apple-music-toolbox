@@ -110,10 +110,12 @@ import os
     engine = Engine(newPlayID: newPlayID)
   }
 
-  /// Take up a saved play, read where Music is, then listen for notices, start the timers,
-  /// write the first status and send any backlog.
+  /// Report the start, take up a saved play, read where Music is, then listen for notices,
+  /// start the timers, write the status again and send any backlog. The start is on disk
+  /// before Music is asked anything, since asking can be slow.
   public func start() {
     startedAt = clock()
+    writeStartStatus()
     if let play = state.readOpenPlay(OpenPlay.self) { feed(.restored(play, at: startedAt)) }
     if bridge.isMusicRunning() { readPosition() } else { feed(.musicQuit(at: clock())) }
     bridge.start(

@@ -74,7 +74,7 @@ class SuiteOrphanReasonTests(unittest.TestCase):
         self.assertIn(tool_subdirs.SUITE_DIR_NAME, reason)
 
     def test_the_reason_is_a_single_line(self) -> None:
-        # Consumers splice it into a per-finding report row -- on either wording.
+        # Consumers splice it into a per-finding report row, on either wording.
         for listing in (["widget.py"], ["widget.py", "test_gadget.py"]):
             with self.subTest(listing=listing):
                 reason = tool_subdirs.suite_orphan_reason("widget", listing)
@@ -173,7 +173,7 @@ class UnreachedSuitesTests(unittest.TestCase):
 
     def test_a_star_import_reaches_its_own_suite_only(self) -> None:
         # A star import binds the suite's TestCases into the aggregator's namespace,
-        # where unittest's module load finds them -- no load_tests needed.
+        # where unittest's module load finds them; no load_tests needed.
         for spelling in ("from test_alpha import *", "from tests.test_alpha import *"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(self._unreached(spelling + "\n"), ["test_beta.py"])
@@ -183,7 +183,7 @@ class UnreachedSuitesTests(unittest.TestCase):
 
         unittest runs the TestCases a module DEFINES or binds at top level. A module
         import binds only the module, and a named import binds a helper, so neither
-        runs the suite's tests -- they are imports, not reach.
+        runs the suite's tests: they are imports, not reach.
         """
         for spelling in _NON_STAR_SPELLINGS:
             with self.subTest(spelling=spelling):
@@ -295,7 +295,7 @@ class SuiteReachReasonTests(unittest.TestCase):
     ) -> None:
         """Regression: an aggregator that runs only its own tests.
 
-        The aggregator EXISTED, so the listing check passed -- but it held its own test
+        The aggregator EXISTED, so the listing check passed, but it held its own test
         classes and imported only its subject, never the tests/ beside it, so a
         regression test filed there never ran while the folder gated PASS at 100%.
         """

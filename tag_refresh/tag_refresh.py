@@ -26,7 +26,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 #: The private modules' folder, beside this file.
 SRC_DIR = Path(__file__).resolve().parent / "src"
@@ -85,6 +85,31 @@ class Wiring:
     read_stdin: Callable[[], bytes]
 
 
+class _TagMapping(Protocol):
+    """Minimum mapping interface returned by mutagen's ``ID3`` opener."""
+
+    def get(self, key: str, /) -> object:
+        """Return the frame for *key*, or None when absent."""
+
+
+# fuzz-target
+def read_album_tag_from(
+    path: Path, open_id3: Callable[[Path], _TagMapping]
+) -> str | None:
+    """The first album value of *path*'s ID3 tag, or None when absent or unreadable."""
+    # Catching Exception, deliberately and only around mutagen's parser: it is a
+    # third-party parser fed untrusted bytes, and beyond MutagenError it can raise
+    # struct.error, KeyError, IndexError, or RecursionError on crafted frames.
+    try:
+        frame = open_id3(path).get("TALB")
+        text = getattr(frame, "text", None)
+        if not isinstance(text, (list, tuple)) or not text:
+            return None
+        return str(text[0])
+    except Exception:
+        return None
+
+
 def load_tag_reader() -> refresh_core.TagReader | None:
     """Return mutagen's album-tag (``TALB``) reader when mutagen imports, else None.
 
@@ -94,20 +119,13 @@ def load_tag_reader() -> refresh_core.TagReader | None:
     any error reading it: `refresh_core` leaves the reader to catch its own.
     """
     try:
-        from mutagen import MutagenError
         from mutagen.id3 import ID3
     except ImportError:
         return None
 
     def read_album_tag(path: Path) -> str | None:
         """The first album value of *path*'s ID3 tag, or None."""
-        try:
-            frame = ID3(path).get("TALB")
-        except (MutagenError, OSError, ValueError):
-            return None
-        if frame is None or not frame.text:
-            return None
-        return str(frame.text[0])
+        return read_album_tag_from(path, ID3)
 
     return read_album_tag
 

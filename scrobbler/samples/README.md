@@ -28,8 +28,8 @@ From this folder, build the executable outside the tree and replay the trace int
 fresh folder:
 
 ```sh
-out="$(mktemp -d)"
-swift run --package-path ../app --scratch-path "$(mktemp -d)" scrobbler replay --trace trace.jsonl --out "$out"
+out="$(mktemp -d "${TMPDIR:-/tmp}/scrobbler.XXXXXX")"
+swift run --package-path ../app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/scrobbler.XXXXXX")" scrobbler replay --trace trace.jsonl --out "$out"
 diff -r expected "$out"
 ```
 

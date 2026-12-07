@@ -189,6 +189,10 @@ class SignTest(InstallCase):
                 "--sign",
                 fx.FAKE_IDENTITY,
                 "--timestamp=none",
+                "--options",
+                "runtime",
+                "--entitlements",
+                str(self.kit.host.script.parent / "entitlements.plist"),
                 bundle,
             ],
         )
@@ -214,6 +218,17 @@ class SignTest(InstallCase):
             self.build(sign=True)
         self.assertNotIn(fx.FAKE_NAME, str(caught.exception))
         self.assertNotIn(fx.FAKE_TEAM, str(caught.exception))
+
+
+class EntitlementsTest(unittest.TestCase):
+    """The committed entitlements: the one the hardened app needs, and nothing more."""
+
+    def test_the_app_is_entitled_to_send_apple_events_and_nothing_else(self) -> None:
+        committed = fx.TOOL_ROOT / run_install.ENTITLEMENTS_FILENAME
+        entitlements = plistlib.loads(committed.read_bytes())
+        self.assertEqual(
+            entitlements, {"com.apple.security.automation.apple-events": True}
+        )
 
 
 class InstallRefusalTest(InstallCase):

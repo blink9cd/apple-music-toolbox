@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own the names -- and the reachability rules -- of the subdirectories a tool folder may hold.
+"""Own the names, and the reachability rules, of the subdirectories a tool folder may hold.
 
 Why this exists
 ---------------
@@ -15,34 +15,34 @@ gates any ``<x>.py`` / ``<x>.sh`` whose stem differs from its folder name
 tool folder cannot simply grow a second file. This module defines the three
 subdirectories where it *may*, and owns what each one costs:
 
-======== ================================ ==================================
-Name     Holds                            Reachable from the parent via
-======== ================================ ==================================
+========== ================================ ==================================
+Name       Holds                            Reachable from the parent via
+========== ================================ ==================================
 ``tests``  decomposed Python test suites    ``test_<folder>.py`` aggregator
 ``lib``    sourced shell helpers            ``<folder>.sh`` primary script
 ``src``    private Python modules           ``<folder>.py`` primary script
-======== ================================ ==================================
+========== ================================ ==================================
 
-``tests`` is the **public** one: its contents are a suite runner reaches through
-an aggregator. ``lib`` and ``src`` are **private** -- their contents exist only
-to serve the one tool whose folder they sit in, and nothing outside it may import
-or source them. That split is why the two private dirs share a reachability rule
-and a stray rule while ``tests`` has its own.
+``tests`` is the **public** one: its contents are what a suite runner reaches
+through an aggregator. ``lib`` and ``src`` are **private**: their contents exist
+only to serve the one tool whose folder they sit in, and nothing outside it may
+import or source them. That split is why the two private dirs share a reachability
+rule and a stray rule while ``tests`` has its own.
 
 Why one module and not three
 -----------------------------
 All three are the same shape: a directory pruned from a gate's walk, reachable only
 through an explicit link from the parent, and every consumer asks the same two
-questions of it -- *what is it called* and *what did skipping it hide* -- so one
+questions of it (*what is it called* and *what did skipping it hide*), so one
 module answers them and no consumer can drift onto a colliding name.
 
-Why the names are these names -- collision counts, not preferences
--------------------------------------------------------------------
+Why the names are these names: collision counts, not preferences
+-----------------------------------------------------------------
 Each was measured against this tree first, because a consumer that prunes a name
 already in use silently drops a real directory from a gate's discovery: ``tests``
 over the singular ``test`` (two real C / C# trees), ``lib`` at zero collisions, and
-``src``, which web, C and C# projects use for their own source trees -- the reason
-:func:`holds_convention_content` exists. Every predicate matches the **whole** name,
+``src``, which web, C and C# projects use for their own source trees (the reason
+:func:`holds_convention_content` exists). Every predicate matches the **whole** name,
 case-sensitively. The counts and the rejected names are in ``tool_subdirs.md``.
 
 The hazards that make this a library rather than three constants
@@ -56,7 +56,7 @@ aggregator that DOES exist never loads.
 **A name that is not the convention** (:func:`holds_convention_content`). Other
 languages use two of these words, so a dir matching a name predicate can be a C,
 C# or web source tree, whose orphan finding only a stub file could satisfy. The
-content question scopes the orphan reports -- and ONLY those -- to their language.
+content question scopes the orphan reports (and ONLY those) to their language.
 
 **A stray unit marker** (:func:`stray_reason`, private dirs only). ``gate_tree``
 discovers a sweep unit as any directory directly holding a ``coverage.sh`` or a
@@ -79,7 +79,7 @@ name-only answer: unreached code there is uncovered lines.
 
 Entry point assumptions
 -----------------------
-Every function is pure -- no filesystem access, no I/O, no config. Consumers own
+Every function is pure: no filesystem access, no I/O, no config. Consumers own
 their own walking and pruning and pass in the names they already have; this
 module owns only the conventions. It carries no ``stdio_utf8`` dependency and
 cannot fail at import time.
@@ -107,7 +107,7 @@ _PY_SUFFIX = ".py"
 _SH_SUFFIX = ".sh"
 _TEST_PREFIX = "test_"
 # The conventional unnamed coverage driver. Inside a private dir it is a stray:
-# it is one of gate_tree's two unit markers -- see _STRAY_CONSEQUENCE.
+# it is one of gate_tree's two unit markers (see _STRAY_CONSEQUENCE).
 _COVERAGE_SCRIPT = "coverage.sh"
 # The unittest.TestLoader method an aggregator calls to load every suite in a dir.
 _DISCOVER_METHOD = "discover"
@@ -123,7 +123,7 @@ _LOAD_TESTS_HOOK = "load_tests"
 # invent a rule no consumer enforces.
 _STRAY_CONSEQUENCE = (
     "which makes gate_tree register it as its own sweep unit and gate the parent "
-    "tool folder without it, and is dropped from a release delivery archive"
+    "tool folder without it, and makes a release delivery archive drop it"
 )
 
 
@@ -148,9 +148,9 @@ def is_lib_dir(name: str) -> bool:
 def is_src_dir(name: str) -> bool:
     """True when *name* is the private-Python-module directory (``src``).
 
-    Whole-name and case-sensitive. Four ``src`` directories already exist in this
-    tree, but every one holds web, C or C# sources and no ``.py`` / ``.sh``, so
-    the Python and shell gates that consume this predicate cannot reach them.
+    Whole-name and case-sensitive. A ``src`` directory of web, C or C# sources
+    holds no ``.py`` / ``.sh``, so the Python and shell gates that consume this
+    predicate never reach into it.
     """
     return name == SRC_DIR_NAME
 
@@ -158,7 +158,7 @@ def is_src_dir(name: str) -> bool:
 def is_private_dir(name: str) -> bool:
     """True for the two dirs whose contents serve only their own tool folder.
 
-    ``lib`` and ``src`` -- but not ``tests``, whose suites a runner reaches
+    ``lib`` and ``src``, but not ``tests``, whose suites a runner reaches
     through an aggregator. This is the set :func:`stray_reason` governs.
     """
     return is_lib_dir(name) or is_src_dir(name)
@@ -167,7 +167,7 @@ def is_private_dir(name: str) -> bool:
 def is_tool_subdir(name: str) -> bool:
     """True for any directory name this module defines.
 
-    The predicate a consumer uses when it prunes all three alike -- as
+    The predicate a consumer uses when it prunes all three alike, as
     ``folder_layout`` does, since ``foreign-primary`` would fire inside every one
     of them.
     """
@@ -179,7 +179,7 @@ def _convention_suffix(dir_name: str) -> str:
 
     ``lib`` holds sourced shell helpers; ``tests`` and ``src`` hold Python. The
     contents and the parent's reacher are always the SAME language, and not by
-    coincidence -- only shell can source shell, and only Python can import Python --
+    coincidence: only shell can source shell, and only Python can import Python,
     so one suffix per convention serves both questions, and
     :func:`private_orphan_reason` takes its reacher's suffix from here rather than
     deciding it a second time.
@@ -206,7 +206,7 @@ def holds_convention_content(dir_name: str, subdir_filenames: Sequence[str]) -> 
     *subdir_filenames* is the DIRECT listing of the subdirectory itself: both
     conventions import top-level from it, so a nested-only tree is not their shape,
     and an empty dir hides no code. :func:`stray_reason` is deliberately NOT gated on
-    this -- ``gate_tree`` keys unit discovery on the filename alone, so a
+    this: ``gate_tree`` keys unit discovery on the filename alone, so a
     ``coverage.sh`` in a C project's ``src`` still drops that project from the sweep.
 
     Raises :class:`ValueError` via :func:`_convention_suffix` for a name this module
@@ -223,7 +223,7 @@ def _normalized(name: str) -> str:
     while a Python module name cannot be. ``folder_layout`` treats the two
     spellings as the same name, so this module must too: an unfolded comparison
     here would report a folder as an orphan while its layout gate called the very
-    same file tidy -- two rules disagreeing about one convention.
+    same file tidy, two rules disagreeing about one convention.
     """
     return name.replace("-", "_")
 
@@ -234,8 +234,8 @@ def aggregator_filename(tool_folder_name: str) -> str:
     This is the file that preserves ``python_gate``'s ``test_<name>.py`` <->
     ``<name>.py`` pairing while the real suites live one level down. It is the
     CONVENTIONAL importer, not provably the only possible one: a folder whose
-    script is not named for the folder -- a delivery *area* rather than a single
-    tool -- reaches the same suites from a suite named for that script instead.
+    script is not named for the folder (a delivery *area* rather than a single
+    tool) reaches the same suites from a suite named for that script instead.
     That is why :func:`suite_orphan_reason` reports this file's absence without
     concluding from it. The fold applies because a Python module name cannot
     contain a hyphen.
@@ -251,7 +251,7 @@ def primary_script_filename(tool_folder_name: str, dir_name: str) -> str:
     satisfies ``folder_layout``'s folded comparison, so a reader is never told to
     rename a folder that is already tidy.
 
-    Raises :class:`ValueError` for a *dir_name* that is not a private dir --
+    Raises :class:`ValueError` for a *dir_name* that is not a private dir:
     ``tests/`` pairs with :func:`aggregator_filename` instead, and a silent
     wrong answer here would be a reachability report that cannot come true.
     """
@@ -291,7 +291,7 @@ def suite_orphan_reason(
 
     *parent_filenames* is the direct file listing of the tool folder containing
     the ``tests/`` directory. When it holds the expected aggregator this returns
-    ``None`` -- whether that file reaches them is :func:`suite_reach_reason`'s
+    ``None``; whether that file reaches them is :func:`suite_reach_reason`'s
     question. Otherwise it returns one line, no embedded newline, naming the exact
     filename the reader has to create; ``None`` rather than ``""`` lets a caller
     filter falsy values without a blank row (``nothing_examined.note``'s convention).
@@ -371,17 +371,17 @@ def unreached_suites(
     """The ``test_*.py`` in *suite_filenames* that *aggregator_source* does not run.
 
     *suite_filenames* is the ``tests/`` dir's DIRECT listing; fixtures and helpers in
-    it are not suites. Count only what runs -- a suite is reached by:
+    it are not suites. Count only what runs: a suite is reached by:
 
     * a call to any method named ``discover`` (``TestLoader``'s), or to
       ``suite_select``'s ``fold_selected`` in either import spelling, which reach all;
     * a STAR import of its module (``from test_x import *``, ``from tests.test_x
       import *``), which binds its TestCases where unittest's module load finds them;
     * any import of its module, in any spelling, in an aggregator that also defines a
-      top-level ``load_tests`` -- the hook that can add an imported module's tests.
+      top-level ``load_tests``, the hook that can add an imported module's tests.
 
     A bare or named import without ``load_tests`` binds a module or a helper, not the
-    suite's tests, so it does not count. Unparseable source reaches nothing -- the
+    suite's tests, so it does not count. Unparseable source reaches nothing; the
     syntax error is lint's finding (``ValueError`` is a null byte on older versions).
     """
     try:
@@ -443,7 +443,7 @@ def private_orphan_reason(
     Covers both private dirs, because their rule is the same one: the contents
     are reachable only from the folder's own primary script, of the language that
     can reach them. A ``lib/`` beside a Python-only tool is unreachable however
-    the folder is named, and so is a ``src/`` beside a shell-only one -- shell
+    the folder is named, and so is a ``src/`` beside a shell-only one: shell
     cannot import a module and Python cannot source a shell helper.
 
     The returned line carries no embedded newline and names the file the reader
@@ -464,7 +464,7 @@ def private_orphan_reason(
 def _is_stray(filename: str) -> bool:
     """True when *filename* must never appear inside a private dir.
 
-    Exactly ``coverage.sh`` and ``test_*.py`` -- gate_tree's two unit markers,
+    Exactly ``coverage.sh`` and ``test_*.py``: gate_tree's two unit markers,
     which are also the delivery zip's two release-mode basename excludes. The
     ``test_`` test is suffix-qualified, so ``testing_utils.py`` (a name that
     merely starts alike) is not caught.
@@ -488,8 +488,8 @@ def stray_reason(dir_name: str, subdir_filenames: Sequence[str]) -> str | None:
     newline.
 
     Raises :class:`ValueError` for a non-private *dir_name*. ``tests/`` is not
-    merely exempt from this rule, it is its opposite -- holding ``test_*.py`` is
-    the whole point, and ``gate_tree`` prunes that name deliberately -- so asking
+    merely exempt from this rule, it is its opposite: holding ``test_*.py`` is
+    the whole point, and ``gate_tree`` prunes that name deliberately, so asking
     this question about it is a caller bug, not a clean answer.
     """
     if not is_private_dir(dir_name):

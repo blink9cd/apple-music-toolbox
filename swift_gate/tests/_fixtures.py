@@ -12,17 +12,82 @@ what lets each suite import the private modules by name.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
+from unittest import mock
 
 TOOL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TOOL_DIR))
 sys.path.insert(0, str(TOOL_DIR / "src"))
+import swgate_scratch  # noqa: E402 - import follows the sys.path bootstrap above
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FLOORPKG = FIXTURES / "floorpkg"
+#: git's stderr outside every repository, as the suites' git fakes answer it.
+NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git"
+#: os.stat_result's field order: the mode is at index 0 and the user id (st_uid) at index 4.
+_MODE_FIELD, _UID_FIELD = 0, 4
+
+
+def another_uid() -> int:
+    """A user id that is not the running user's; Windows has no POSIX uid to differ."""
+    if sys.platform == "win32":  # pragma: only-on win32
+        return 1
+    return os.getuid() + 1
+
+
+def _with(status: os.stat_result, **fields: int) -> os.stat_result:
+    """*status* with the named fields (``uid``, ``mode``) replaced."""
+    values = list(status)
+    if "uid" in fields:
+        values[_UID_FIELD] = fields["uid"]
+    if "mode" in fields:
+        values[_MODE_FIELD] = fields["mode"]
+    return os.stat_result(values[:10])
+
+
+@contextmanager
+def owned_as(folder: Path, **fields: int) -> Iterator[None]:
+    """``fstat`` reports *folder* with the given ``uid`` / ``mode``, every other as is.
+
+    Patching ``fstat`` on one inode, rather than ``getuid``, stands another user in for
+    that folder alone, so a check on any other folder (the base's parent) still passes.
+    """
+    real_fstat = os.fstat
+    inode = folder.stat().st_ino
+
+    def fake_fstat(descriptor: int) -> os.stat_result:
+        status = real_fstat(descriptor)
+        return _with(status, **fields) if status.st_ino == inode else status
+
+    with mock.patch.object(swgate_scratch.os, "fstat", side_effect=fake_fstat):
+        yield
+
+
+@contextmanager
+def lstat_as(folder: Path, **fields: int) -> Iterator[None]:
+    """``lstat`` reports *folder* with the given ``uid`` / ``mode``, every other as is.
+
+    The ancestor walk reads each folder above the base's parent by ``lstat``, so this
+    stands another user, root or a link in for that one level alone.
+    """
+    real_lstat = os.lstat
+
+    def fake_lstat(path: object, **kwargs: object) -> os.stat_result:
+        status = real_lstat(path, **kwargs)  # type: ignore[arg-type]  # os.lstat's own
+        return _with(status, **fields) if path == folder else status
+
+    with mock.patch.object(swgate_scratch.os, "lstat", side_effect=fake_lstat):
+        yield
+
+
+def unrouted() -> AbstractContextManager[object]:
+    """No-op context manager kept so the test suites share one shape."""
+    return nullcontext()
 
 
 def write(path: Path, text: str) -> Path:
@@ -44,7 +109,9 @@ def dump_package(**changes: object) -> dict[str, object]:
 def export_data(package: Path, scratch: Path) -> dict[str, object]:
     """The captured coverage export with its placeholders pointed at real dirs."""
     text = (FIXTURES / "codecov_export.json").read_text(encoding="utf-8")
-    text = text.replace("<PKG>", str(package)).replace("<SCRATCH>", str(scratch))
+    pkg_json = json.dumps(str(package))[1:-1]
+    scratch_json = json.dumps(str(scratch))[1:-1]
+    text = text.replace("<PKG>", pkg_json).replace("<SCRATCH>", scratch_json)
     data: dict[str, object] = json.loads(text)
     return data
 

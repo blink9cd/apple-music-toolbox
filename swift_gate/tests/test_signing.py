@@ -20,6 +20,8 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _fixtures import (
+    unrouted,
+    NOT_A_REPO,
     StagedRunner,
     completed,
     dump_package,
@@ -43,8 +45,15 @@ from swgate_model import (
     Subject,
 )
 
+# codesign by absolute path: never whichever codesign is first on PATH.
+CODESIGN = "/usr/bin/codesign"
+
 TEAM_ID = "ABCDE12345"
 IDENTITY = f"Apple Development: Example ({TEAM_ID})"
+# What every git failure says it could not check.
+UNCHECKED = (
+    "swift_gate cannot check that the signing setting lives outside every checkout"
+)
 EXECUTABLE = {
     "name": "hello",
     "settings": [],
@@ -106,13 +115,16 @@ class ReadSettingTests(unittest.TestCase):
         self.assertEqual(self.read(), Configured(IDENTITY))
 
     def test_file_under_a_checkout_is_refused(self) -> None:
-        worktree = self.checkout / ".claude" / "worktrees" / "lane"
+        worktree = self.checkout / "nested" / "other-checkout"
         for where in (self.checkout / "signing.toml", worktree / "x" / "signing.toml"):
             self.path = write(where, f'identity = "{IDENTITY}"\n')
             with self.subTest(where=where):
                 with self.assertRaises(SigningConfigError) as ctx:
                     self.read((self.checkout, worktree))
-                self.assertIn("outside every checkout", str(ctx.exception))
+                self.assertIn(
+                    "the signing setting must live outside every checkout",
+                    str(ctx.exception),
+                )
                 self.assertNotIn(TEAM_ID, str(ctx.exception))
 
     def test_absent_file_under_a_checkout_is_still_refused(self) -> None:
@@ -138,12 +150,16 @@ class ReadSettingTests(unittest.TestCase):
     def test_undecodable_or_unreadable_file_is_refused(self) -> None:
         self.path.parent.mkdir(parents=True)
         self.path.write_bytes(b'identity = "\xff"\n')
-        with self.assertRaises(SigningConfigError):
+        with self.assertRaises(SigningConfigError) as ctx:
             self.read()
+        self.assertRegex(str(ctx.exception), r"^the signing setting .* is not UTF-8$")
         self.path.unlink()
-        self.path.mkdir()  # a directory where the file should be
-        with self.assertRaises(SigningConfigError):
+        self.path.mkdir()  # a directory where the file should be: refused unread
+        with self.assertRaises(SigningConfigError) as ctx:
             self.read()
+        self.assertRegex(
+            str(ctx.exception), r"^the signing setting .* is not a regular file$"
+        )
 
 
 class CheckoutRootsTests(unittest.TestCase):
@@ -171,7 +187,7 @@ class CheckoutRootsTests(unittest.TestCase):
         self.assertEqual(git.calls[1], ["git", "worktree", "list", "--porcelain"])
 
     def test_outside_any_repository_is_no_roots(self) -> None:
-        git = FakeTool([("--show-toplevel", 128, "", "fatal: not a git repository")])
+        git = FakeTool([("--show-toplevel", 128, "", NOT_A_REPO)])
         self.assertEqual(swgate_signing.checkout_roots(Path("."), git, timeout=5.0), ())
         self.assertEqual(len(git.calls), 1)
 
@@ -179,16 +195,25 @@ class CheckoutRootsTests(unittest.TestCase):
         git = FakeTool(
             [("--show-toplevel", 0, "/x\n", ""), ("worktree", 1, "", "boom")]
         )
-        with self.assertRaises(SigningConfigError):
+        with self.assertRaises(SigningConfigError) as ctx:
             swgate_signing.checkout_roots(Path("."), git, timeout=5.0)
+        self.assertEqual(
+            str(ctx.exception),
+            f"git worktree list failed (rc 1), so {UNCHECKED}: boom",
+        )
 
     def test_git_that_cannot_run_is_refused(self) -> None:
         for exc in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 5.0)):
             git = FakeTool()
             git.raises = exc
             with self.subTest(exc=type(exc).__name__):
-                with self.assertRaises(SigningConfigError):
+                with self.assertRaises(SigningConfigError) as ctx:
                     swgate_signing.checkout_roots(Path("."), git, timeout=5.0)
+                self.assertTrue(
+                    str(ctx.exception).startswith(
+                        f"could not run git, so {UNCHECKED}: "
+                    )
+                )
 
 
 class RenderTests(unittest.TestCase):
@@ -249,7 +274,11 @@ class _SignCase(unittest.TestCase):
         write(self.root / "Sources/Floor/Floor.swift", "")
         self.codesign = FakeTool()
 
-    def runner(self, outcomes: Sequence[tuple[str, int, str]] = ()) -> StagedRunner:
+    def runner(
+        self,
+        outcomes: Sequence[tuple[str, int, str]] = (),
+        raises: dict[str, BaseException] | None = None,
+    ) -> StagedRunner:
         """A fake whose dump declares the executable product, at 80% passing."""
         return StagedRunner(
             dump=dump_package(products=[EXECUTABLE, LIBRARY]),
@@ -257,6 +286,7 @@ class _SignCase(unittest.TestCase):
             report=export_data(self.root, self.scratch),
             bin_path=self.bin,
             outcomes=outcomes,
+            raises=raises,
         )
 
     def gate(self, runner: StagedRunner, signing: SigningSetting | None) -> GateResult:
@@ -301,10 +331,10 @@ class SignStageTests(_SignCase):
         sign, verify = self.codesign.calls
         copy = sign[-1]
         self.assertEqual(
-            sign, ["codesign", "--force", "--sign", IDENTITY, "--timestamp=none", copy]
+            sign, [CODESIGN, "--force", "--sign", IDENTITY, "--timestamp=none", copy]
         )
         self.assertEqual(
-            verify, ["codesign", "--verify", "--strict", "--verbose=2", copy]
+            verify, [CODESIGN, "--verify", "--strict", "--verbose=2", copy]
         )
         self.assertEqual(Path(copy).name, "hello")
         self.assertNotEqual(Path(copy), self.product)
@@ -338,6 +368,14 @@ class SignStageTests(_SignCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("--show-bin-path", result.detail)
 
+    def test_a_bin_path_timeout_names_the_sign_stage(self) -> None:
+        runner = self.runner(
+            raises={"--show-bin-path": subprocess.TimeoutExpired("x", 5)}
+        )
+        result = self.gate(runner, Configured(IDENTITY))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sign stage timed out", result.detail)
+
     def test_missing_built_product_is_exit_one(self) -> None:
         self.product.unlink()
         result = self.gate(self.runner(), Configured(IDENTITY))
@@ -364,7 +402,7 @@ class SignStageTests(_SignCase):
         )
         result = swgate_stages.run_stages(Subject(self.root), opts, runner)
         self.assertEqual(result.returncode, 0, result.detail)
-        self.assertEqual(runner.calls[-1][:2], ["codesign", "--verify"])
+        self.assertEqual(runner.calls[-1][:2], [CODESIGN, "--verify"])
 
 
 class _CliCase(_SignCase):
@@ -386,6 +424,7 @@ class _CliCase(_SignCase):
             mock.patch.object(swift_gate, "_run_codesign", self.codesign),
             mock.patch.object(swift_gate, "_run_git", self.git),
             mock.patch.object(swift_gate, "locate_swift", return_value="swift"),
+            unrouted(),
             redirect_stdout(out),
             redirect_stderr(err),
         ):
@@ -408,7 +447,10 @@ class SignCliTests(_CliCase):
     def test_absent_setting_passes_with_the_message(self) -> None:
         code, out, _ = self.main(["--sign", "--signing-config", str(self.config)])
         self.assertEqual(code, 0, out)
-        self.assertIn(f"signing: not configured ({self.config} absent)", out)
+        # The temp folder can sit under the home (a TMPDIR there), and the tool hides the home
+        # in every printed path, so the expected path takes the same form.
+        shown = swgate_signing.render_path(self.config, Path.home())
+        self.assertIn(f"signing: not configured ({shown} absent)", out)
 
     def test_setting_inside_the_checkout_exits_two(self) -> None:
         inside = write(self.top / "signing.toml", f'identity = "{IDENTITY}"\n')
@@ -443,7 +485,7 @@ class SignCliTests(_CliCase):
         self.assertNotIn(TEAM_ID, out + err)
 
     def test_default_setting_path_is_under_home(self) -> None:
-        with mock.patch.dict(os.environ, {"HOME": "/h"}):
+        with mock.patch.dict(os.environ, {"HOME": "/h", "USERPROFILE": "/h"}):
             default = (
                 swift_gate.build_parser().parse_args(["--path", "."]).signing_config
             )

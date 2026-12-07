@@ -1,4 +1,4 @@
-"""Read ``[tool.swift_gate]`` from the nearest ``pyproject.toml`` above the target.
+"""Read ``[tool.swift_gate]`` from the nearest ``pyproject.toml`` at or above the target.
 
 Private to ``swift_gate``. Two keys: ``exclude`` (paths relative to that pyproject's dir,
 pruned from discovery and from the coverage scope) and ``macos_floor`` (the one deployment

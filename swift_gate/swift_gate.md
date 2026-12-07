@@ -40,7 +40,7 @@ python swift_gate.py --path <dir> [--exclude <path> ...] [--min-percent N] [--sw
 | `--exclude <path>` | no | `[]` | Prune a path from discovery and coverage; repeatable. Unioned with `[tool.swift_gate] exclude`. |
 | `--min-percent <N>` | no | `100.0` | Minimum region-coverage percentage required. |
 | `--swift <driver>` | no | `None` (`swift` on `PATH`) | The swift driver to run: a bare name is looked up on `PATH`, anything with a directory part must be a file. |
-| `--scratch-path <dir>` | no | `None` (`swift_gate` under the system temp dir) | Base dir for build scratch, one hashed subdir per package. |
+| `--scratch-path <dir>` | no | `None` (`swift_gate` under the system temp dir) | Base dir for build scratch, one hashed subdir per package. A given base is never chmodded: absent, it is made mode 0700; present, it must be the user's and not group- or other-writable (see below). |
 | `--timeout-seconds <N>` | no | `1200.0` | Per-call timeout in seconds; a timeout fails the gate rather than hanging it. |
 | `--json` | no | `False` (off) | Emit the result as JSON instead of the text report. |
 | `--sign` | no | `False` (off) | After a passing verdict, sign and verify a copy of each executable product (*Signing*). Off: the setting is never read. |
@@ -52,8 +52,43 @@ so two packages never share build state and a run never writes into the checkout
 the package's own `.build`. swift_gate creates the dir itself before the first `swift` call,
 so a base it cannot write is reported as `ERROR: could not create the scratch directory:
 <Class>: <reason>` (exit 2), and a stale report it cannot delete as `could not clear the
-scratch directory`, rather than as a failed or unlaunchable `swift`. `could not run swift`
-is kept for the driver's launch itself. Any other OS error (the `--sign` temp dir or its copy
+scratch directory`, rather than as a failed or unlaunchable `swift`. The base is secured
+first, because `--sign` signs what is built there. Only its parent's links are resolved;
+its final component is kept as given, so a link at the base is refused by a no-follow open
+rather than followed to a target that would then be judged, chmodded and built in.
+
+If the manifest stage fails before any build runs on a newly created scratch dir (for
+example, inside a sandbox where neither the scratch volume nor Swift's module cache is
+writable), `swift_gate` removes that newly created scratch dir and its base if empty, leaving
+nothing behind in the system temp folder.
+
+- **The base's parent, for either base,** must belong to the running user or to root, and
+  may not let group or others write unless it has the sticky bit. Whoever owns the parent
+  can rename the base away even under the sticky bit, and anyone with write there can
+  without it; the build names the base by path, so after the check either could put their
+  own in its place. The shared `/tmp` (root's, sticky) passes; another user's folder, even
+  their sticky one, does not.
+- **Every folder above the parent, for either base,** from `/` down, is read without
+  following a link and held to the same rule: a real folder, not a link, belonging to the
+  running user or to root, and not writable by group or others unless it has the sticky
+  bit. Whoever could rename any of them could move the user's folders aside and put their
+  own tree on the path the build names. The default macOS temp dir (`/var/folders/…/T`)
+  and the shared `/tmp` pass; a folder that cannot be read is refused too.
+- **The default base** falls back to the shared `/tmp` when `TMPDIR` is unset, so it is
+  created, or taken and tightened, to mode 0700 through that descriptor.
+- **A `--scratch-path` base** is the user's own folder and is never chmodded. Absent, it is
+  created mode 0700. Present, it must be the running user's with no group or other write;
+  a mode that allows either is refused naming the mode and `chmod go-w` as the fix.
+- **The package's own dir** is made, mode 0700, and opened through the judged base's open
+  descriptor, never by path, and without following a link. Its name is predictable, so
+  while a base was open to others someone could have planted one there: a link, another
+  user's folder, or a folder group or others may write is refused, never chmodded; delete
+  it and run again.
+
+A link at the base, the package's dir or a folder above the parent, a base, parent, folder
+above it or package dir of another user, or a writable base, parent, folder above it or
+package dir is `ERROR: could not secure the scratch directory:
+<Class>: <reason>` (exit 2). `could not run swift` is kept for the driver's launch itself. Any other OS error (the `--sign` temp dir or its copy
 of a product, the coverage report's read) is `ERROR: an OS error stopped the gate:
 <Class>: <reason>`, also exit 2. None of these names the absolute path.
 
@@ -80,7 +115,8 @@ subject. A folder of illustrative `.swift` samples is kept out the same way, by 
 
 ## Findings
 
-Findings print as `CODE path:line: message`, paths relative to the package.
+Findings print as `CODE path:line: message`, paths relative to the package; a file- or
+package-level finding prints `CODE path: message`.
 
 | Code | Meaning |
 | --- | --- |
@@ -134,7 +170,8 @@ Versions compare with trailing zero parts dropped, so a floor of `"14"` equals a
 version of `14.0`, while `13.0` and `15.0` are both SWG001: the floor is exact, not a minimum,
 because one floor for every package is the point. A null `swiftLanguageVersions` means the
 tools version's default, which is 6 for tools 6.0. The deprecated `swiftLanguageVersion`
-setting key is read too. A dump of any other shape is exit 2, never read as "no platforms".
+setting key is read too. A dump of any other shape, or one nested too deep for the JSON
+parser, is exit 2, never read as "no platforms" and never a traceback.
 
 ## Coverage parsing
 
@@ -152,8 +189,18 @@ keep the coverage-bearing calls of a concurrent test on one task.
 After the test run, `swift test --show-codecov-path` names
 the export; with the build layout of current SwiftPM it sits under
 `<scratch>/out/Products/Debug/codecov/`, not `.build/debug`, which is why the path is asked
-for rather than assumed. Every `codecov/*.json` under the scratch dir is deleted before the test
-run, so a run that writes no fresh report fails instead of reading an old one.
+for rather than assumed. The gate takes the last line of that output that is an absolute path
+ending in `.json`, so a line SwiftPM prints around the path is never read as it: a run that
+found the package's lock held by another SwiftPM process prints "Another instance of SwiftPM
+is already running ..., waiting until that process has finished execution...", waits, and then
+names the path. With no such line the gate fails with no coverage report and shows the whole
+output. That line is output, not a promise, so it is read only when it resolves (symlinks and
+`..` followed) to an existing file inside the run's own scratch dir; a path anywhere else, a
+missing file, or a symlink loop is likewise no coverage report, and no file outside the
+scratch dir is ever read as one. Every `codecov/*.json` under the scratch dir is deleted before the test
+run, so a run that writes no fresh report fails instead of reading an old one. SwiftPM's
+dependency folders there (`checkouts`, `repositories`, `artifacts`) are skipped, since a
+file a dependency commits under its own `codecov/` folder is not a report.
 
 The export is `llvm.coverage.json.export` 3.0.1. Each `data[0].functions[]` entry carries
 `filenames` and `regions`, and each region is the 8-tuple `[line_start, col_start, line_end,
@@ -167,7 +214,8 @@ col_end, count, file_id, expanded_file_id, kind]`, where `file_id` indexes that 
 
 A span reported more than once counts once, covered if any report of it ran. Percent is
 covered over total after marker exclusions; each uncovered region prints as `file:line:col`.
-An export of any other shape is exit 2.
+An export of any other shape, one nested too deep for the JSON parser, or one naming a file
+whose path cannot be resolved (a link loop), is exit 2, never a traceback.
 
 ## Configuration
 
@@ -200,28 +248,40 @@ identity = "Apple Development: Example (ABCDE12345)"
   nearest existing directory, `git -C <dir> rev-parse --show-toplevel` names any repository
   holding the setting itself: the target's, a nested one, or an unrelated one such as a
   dotfiles checkout of the home directory. A setting path at or under any of them is exit 2,
-  "the signing identity must live outside every checkout", even while the file is
+  "the signing setting must live outside every checkout", even while the file is
   absent, because a file created there later is one `git add` from a commit.
   - A root matches by spelling and by file identity, so `~/Workspace/signing.toml` is
     refused for a checkout at `~/workspace` on a case-insensitive volume.
-  - The file read is the resolved path the check accepted, not the path as given.
-  - Only git's "not a git repository" means there is no checkout to refuse. Any other
-    failure (dubious ownership, a corrupt or unreadable `.git`), a `git` that cannot run or
-    times out, or a failed worktree list is exit 2 rather than a skipped check.
-  - `git` runs without `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and
-    `GIT_CEILING_DIRECTORIES`, so a gate launched from a git hook, or under a ceiling, still
-    asks about the real paths, and with `LC_ALL=C`, so the "not a git repository" match
+  - The file read is the resolved path the check accepted, not the path as given. It is
+    opened without following a link and without blocking, and read only from a regular
+    file of the running user's, with no group or other write, of at most 64 KiB
+    (`SETTING_MAX_BYTES`). A link swapped in, a FIFO or folder, another user's file, a
+    writable mode (named, with `chmod go-w` as the fix) or a larger file is exit 2.
+  - Only git's "not a git repository (or any of the parent directories)", or "(or any
+    parent up to mount point", means there is no checkout to refuse. Any other failure
+    (dubious ownership, a corrupt or unreadable `.git`, a `.git` file naming a folder that
+    is gone), a `git` that cannot run or times out, or a failed worktree list is exit 2
+    rather than a skipped check.
+  - `git` runs without any repository-local variable (the list
+    `git rev-parse --local-env-vars` prints, kept as `GIT_LOCAL_VARIABLES`) and without
+    `GIT_CEILING_DIRECTORIES`, so a gate launched from a git hook, or under a ceiling or a
+    redirected index, object store or config, still asks about the real paths, and with `LC_ALL=C`, so the "not a git repository" match
     holds in a translated session.
+  - These git rules, and the bound on one git query, are defined once in
+    `src/swgate_signing.py` (`git_environment`, `is_not_a_repository` and
+    `GIT_TIMEOUT_SECONDS`), and signed_app's checks use the same ones.
 - **Absent:** each package reports `signing: not configured (<path> absent)` and passes.
-- **Malformed** (not TOML, not UTF-8, a missing, empty or non-string `identity`): exit 2. No
-  message quotes the file's content.
+- **Malformed** (not TOML, not UTF-8, a missing, empty or non-string `identity`, or one
+  holding a control or format character such as a NUL, a terminal escape or a
+  bidirectional override): exit 2. No message quotes the file's content.
 - **Configured:** only a package whose verdict passed is signed; a failed one reports
   `signing: skipped, the gate already failed`. The executables are the dump's `products[]`
   of type `executable`, then each `targets[]` of type `executable` that no declared
   executable product names: SwiftPM builds an implicit product of the target's own name for
   it. None is `signing: nothing to sign`. The product dir is asked of SwiftPM
   (`swift build --show-bin-path` with the same `--scratch-path`), never assumed, since its
-  layout varies by toolchain. Each product is copied to a temp dir, and the copy gets
+  layout varies by toolchain. Each product is copied to a temp dir, and the copy gets,
+  from `/usr/bin/codesign` by absolute path (`swift` and `git` stay PATH lookups),
   `codesign --force --sign <identity> --timestamp=none`, then
   `codesign --verify --strict --verbose=2`. Either nonzero is exit 1 with codesign's
   redacted output; `codesign` that cannot run is exit 2, named by the error's class and
@@ -266,9 +326,9 @@ identity = "Apple Development: Example (ABCDE12345)"
       them. When that quote is followed by anything but codesign's own `in <keychain>`
       or `)`, the
       item runs on to the next item or the line's end. The only cost is over-redaction:
-      a keychain path holding a quote is taken with the item. So does the common name
-      before `: this identity cannot be used for signing code`, which codesign prints
-      unquoted.
+      a keychain path holding a quote is taken with the item. The common name before
+      `: this identity cannot be used for signing code`, which codesign prints unquoted,
+      becomes `…` too.
     - Each remaining parenthesized ten-character team ID becomes `(…)`, and the
       identity's own team ID goes wherever it survives.
 
@@ -276,13 +336,15 @@ identity = "Apple Development: Example (ABCDE12345)"
     name: an ambiguity list mixing a known type with an unknown one prints only `…: …")`.
     A test runs a frozen copy of the earlier redaction beside this one over generated
     lines and fails on any name the earlier one removed and this one keeps. A common
-    name wrapped onto a second line is not handled: only a self-made certificate's can
-    be, since codesign never wraps on a pipe. The ad-hoc `-` is never masked, so it
-    leaves codesign's own `--flags` intact.
-  - Every path under the running user's home, in swift_gate's own messages and in
-    codesign's, prints from `~/`, so a log pasted into an issue carries neither a team ID
-    nor the home directory's layout. The home is matched as given and resolved, so a
-    resolved path under a symlinked home prints from `~/` too.
+    name broken across two lines is not handled. Only a self-made certificate's name can
+    hold a line break, because codesign itself never wraps its output on a pipe. The
+    ad-hoc `-` is never masked, so it leaves codesign's own `--flags` intact.
+  - Every path under the running user's home, in swift_gate's own signing messages and in
+    codesign's output, prints from `~/`, so the signing part of a log pasted into an
+    issue carries neither a team ID nor the home directory's layout. The home is matched
+    as given and resolved, so a resolved path under a symlinked home prints from `~/`
+    too. SwiftPM's and swiftc's build and test output is printed as they wrote it,
+    absolute paths included.
 
 ## Exit codes
 
@@ -290,7 +352,7 @@ identity = "Apple Development: Example (ABCDE12345)"
 | --- | --- |
 | `0` | Every package clean, or nothing to gate. |
 | `1` | A finding, a failed dump, build or test run, no coverage report, a timeout (naming the stage), coverage below `--min-percent`, or with `--sign` a failed `codesign` sign or verify. |
-| `2` | Could not run: not macOS, no toolchain, Swift outside any SwiftPM package, no or a malformed `macos_floor`, unreadable config, an untrusted dump or export, a scratch dir that cannot be created or cleared, any other OS error, or with `--sign` a malformed signing setting, one inside a checkout, or no `codesign`. |
+| `2` | Could not run: not macOS, no toolchain, Swift outside any SwiftPM package, a missing or malformed `macos_floor`, unreadable config, an untrusted dump or export, a scratch dir that cannot be created, secured or cleared, any other OS error, or with `--sign` a malformed signing setting, one inside a checkout, a `git` that cannot answer, or no `codesign`. |
 
 ## Example
 

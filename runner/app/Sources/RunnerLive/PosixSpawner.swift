@@ -18,7 +18,7 @@ public struct PosixSpawner: Spawner {
 
   public init() {}
 
-  public func spawn(_ argv: [String]) throws(RunnerError) -> Int32 {
+  public func spawn(_ argv: [String], environment: [[UInt8]]) throws(RunnerError) -> Int32 {
     // An ignored SIGCHLD makes the kernel reap the child itself, and waitpid then fails.
     signal(SIGCHLD, SIG_DFL)
     // Armed before the spawn, so a SIGTERM from here on is forwarded rather than ending
@@ -27,16 +27,43 @@ public struct PosixSpawner: Spawner {
     var attributes = try Self.childSignalAttributes()
     defer { posix_spawnattr_destroy(&attributes) }
     var pid: pid_t = 0
-    let cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
-    defer { for arg in cargs { free(arg) } }
+    let cargs = Self.cStrings(argv.map { Array($0.utf8) })
+    defer { for arg in cargs { arg?.deallocate() } }
+    // The child gets exactly `environment`, byte for byte, never this process's `environ`.
+    let cenv = Self.cStrings(environment)
+    defer { for entry in cenv { entry?.deallocate() } }
     // posix_spawn, never exec: an exec keeps the pid and hands responsibility for the
     // automation back to the interpreter, so the runner must stay alive as the parent.
-    // The child inherits this process's environment.
-    let result = posix_spawn(&pid, argv[0], nil, &attributes, cargs, environ)
+    let result = posix_spawn(&pid, argv[0], nil, &attributes, cargs, cenv)
     // On failure the sources stay armed: the runner exits 1 at once.
     if result != 0 { throw .spawnFailed(result) }
     forwarder.target(pid)
     return pid
+  }
+
+  /// This process's environment, each entry `NAME=value` as its raw bytes, in `environ`'s
+  /// order: what the runner was started with, before `ChildEnvironment` decides what the
+  /// child keeps. Never decoded, so a value that is not UTF-8 is not altered.
+  public static func inheritedEnvironment() -> [[UInt8]] {
+    var entries: [[UInt8]] = []
+    var cursor = environ
+    while let entry = cursor.pointee {
+      entries.append(
+        Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(entry), count: strlen(entry))))
+      cursor += 1
+    }
+    return entries
+  }
+
+  /// `entries` as the null-ended array of C strings posix_spawn takes, each its bytes and
+  /// a NUL; the caller deallocates each element.
+  static func cStrings(_ entries: [[UInt8]]) -> [UnsafeMutablePointer<CChar>?] {
+    entries.map { bytes in
+      let copy = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count + 1)
+      for (index, byte) in bytes.enumerated() { copy[index] = CChar(bitPattern: byte) }
+      copy[bytes.count] = 0
+      return copy
+    } + [nil]
   }
 
   public func wait(_ pid: Int32) -> Int32 {

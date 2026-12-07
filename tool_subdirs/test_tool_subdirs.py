@@ -26,7 +26,7 @@ wrong*, where nothing in the gate family would go red:
   require it to name the file the reader must create.
 * **The stray report.** The sharpest failure of the lot: a ``coverage.sh`` or
   ``test_*.py`` inside a private dir makes ``gate_tree`` register that directory
-  as its own sweep unit, and the *parent tool folder* is gated without it --
+  as its own sweep unit, and the *parent tool folder* is gated without it,
   that code unmeasured by the tool's tests, sweep still PASS.
 
 Each was confirmed to fail against a deliberately wrong stub before the real
@@ -127,7 +127,7 @@ class DirClassificationTests(unittest.TestCase):
 
     def test_the_suite_dir_is_not_private(self) -> None:
         # Its suites are reached by a runner through the aggregator, and holding
-        # test_*.py is its whole purpose -- so the stray rule must not reach it.
+        # test_*.py is its whole purpose, so the stray rule must not reach it.
         self.assertFalse(tool_subdirs.is_private_dir(tool_subdirs.SUITE_DIR_NAME))
 
     def test_an_unrelated_name_is_not_private(self) -> None:
@@ -351,7 +351,7 @@ class StrayReasonTests(unittest.TestCase):
 
     def test_a_shell_test_script_is_not_a_stray(self) -> None:
         # gate_tree's marker is `test_*.py`, not `test_*.sh`, and the delivery zip
-        # excludes the same two names -- so this rule stays pinned to the files
+        # excludes the same two names, so this rule stays pinned to the files
         # that cause the two failures, not to everything test-shaped.
         self.assertIsNone(tool_subdirs.stray_reason("lib", ["test_state.sh"]))
 
@@ -360,7 +360,7 @@ class StrayReasonTests(unittest.TestCase):
 
     def test_asking_about_the_suite_dir_is_a_caller_bug(self) -> None:
         # Holding test_*.py is the suite dir's entire purpose, and gate_tree
-        # prunes that name deliberately -- so there is no clean answer here.
+        # prunes that name deliberately, so there is no clean answer here.
         with self.assertRaises(ValueError):
             tool_subdirs.stray_reason("tests", ["test_parsing.py"])
 
@@ -403,7 +403,7 @@ class ConventionContentTests(unittest.TestCase):
     def test_the_coverage_driver_counts_as_shell_content(self) -> None:
         # Load-bearing: a lib/ holding ONLY coverage.sh is a real sourced-helper dir
         # with a stray in it (folder_layout reports BOTH findings), not a name
-        # collision -- so narrowing the orphan question must not reach it.
+        # collision, so narrowing the orphan question must not reach it.
         self.assertTrue(tool_subdirs.holds_convention_content("lib", ["coverage.sh"]))
 
     def test_a_lib_of_python_does_not(self) -> None:
@@ -425,7 +425,7 @@ class ConventionContentTests(unittest.TestCase):
 
     def test_an_empty_dir_holds_nothing(self) -> None:
         # An empty directory hides no code, so there is nothing for the orphan
-        # finding to protect -- the one case where "not the convention" and
+        # finding to protect: the one case where "not the convention" and
         # "nothing was skipped" give the same answer for different reasons.
         self.assertFalse(tool_subdirs.holds_convention_content("src", []))
 
@@ -465,8 +465,8 @@ def _tests_by_module(suite: unittest.TestSuite) -> dict[str, int]:
 class GroupedSuiteDiscoveryTest(unittest.TestCase):
     """Fail loudly when this module's REAL test load is missing a grouped suite.
 
-    Built from ``loadTestsFromModule`` -- what a bare run and python_gate's coverage run
-    use, and what honors ``load_tests`` -- rather than by calling ``_grouped_suite()``
+    Built from ``loadTestsFromModule`` (what a bare run and python_gate's coverage run
+    use, and what honors ``load_tests``) rather than by calling ``_grouped_suite()``
     directly: a guard that called the helper would stay green with ``load_tests``
     deleted and every grouped suite unrun.
     """

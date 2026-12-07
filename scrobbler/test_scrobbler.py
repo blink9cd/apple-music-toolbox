@@ -233,6 +233,22 @@ class StatusCommandTest(CommandCase):
         self.assertTrue(line.startswith("Listensmith Scrobbler: session check failed"))
         self.assertNotIn(str(self.kit.home), line)
 
+    def test_json_is_one_line_with_the_text_forms_exit(self) -> None:
+        self.kit.install_app()
+        self.kit.write_status(automation_denied=True)
+        code = self.run_cli("status", "--json")
+        lines = self.kit.out.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        made = json.loads(lines[0])
+        self.assertEqual((code, made["tool"], made["exit_code"]), (1, "scrobbler", 1))
+        self.assertIn("Automation", made["summary"])
+        self.assertEqual(self.run_cli("status"), code)
+
+    def test_json_with_the_session_check_is_refused(self) -> None:
+        code, out, err = _run("status", "--json", "--session-check", host=self.kit.host)
+        self.assertEqual((code, out, self.kit.out.getvalue()), (2, "", ""))
+        self.assertIn("not allowed with", err)
+
     def test_an_untrusted_layout_is_exit_2_on_the_host_stream(self) -> None:
         broken = self.kit.home / "layout.json"
         broken.write_text("[]", encoding="utf-8", newline="\n")

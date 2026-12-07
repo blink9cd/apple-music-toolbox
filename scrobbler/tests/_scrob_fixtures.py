@@ -11,7 +11,7 @@ own names, so a suite reads them all from this module.
 
 Entry point assumptions: imported only, by the suites in this folder; importing it puts
 the scrobbler's modules and its shared libraries on `sys.path` through `scrobbler.py`,
-and signed_app's fixtures, beside this tool's folder, through their own folder.
+and signed_app's fixtures through the folder that bootstrap found signed_app in.
 """
 
 from __future__ import annotations
@@ -21,15 +21,18 @@ import json
 import subprocess
 import sys
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT))
-# signed_app's fixtures, in the folder beside this tool's in the project root.
-sys.path.insert(0, str(_TOOL_ROOT.parent / "signed_app" / "tests"))
 
 import scrobbler  # noqa: E402, F401 - puts src/ and the shared libraries on sys.path
+import signed_app  # noqa: E402 - on sys.path once scrobbler is imported
+
+# signed_app's fixtures, in the tests/ folder of the signed_app scrobbler.py found.
+sys.path.insert(0, str(Path(signed_app.__file__).resolve().parent / "tests"))
+
 from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstrap above
     ABSENT_RC,
     BUILT_BYTES,
@@ -44,6 +47,7 @@ from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstra
     FakeLaunchd,
     FakeTools,
     HostKit,
+    IconTools,
     done,
     make_host_kit,
 )
@@ -63,6 +67,7 @@ __all__ = [
     "FakeClock",
     "FakeLaunchd",
     "FakeTools",
+    "IconTools",
     "Kit",
     "done",
     "make_kit",
@@ -77,6 +82,8 @@ class Kit(HostKit):
 
     layout: scrob_layout.Layout
     paths: scrob_layout.ScrobPaths
+    #: The icon tools' fake, which sits in front of the kit's other tools.
+    icon_tools: IconTools = field(init=False)
 
     def write_identity(self, identity: str = FAKE_IDENTITY) -> None:
         """Write the signing setting under the fake home."""
@@ -136,4 +143,8 @@ def make_kit(test: unittest.TestCase) -> Kit:
     shared = {
         field.name: getattr(base, field.name) for field in dataclasses.fields(base)
     }
-    return Kit(**shared, layout=layout, paths=layout.paths(base.home))
+    kit = Kit(**shared, layout=layout, paths=layout.paths(base.home))
+    # inkscape, sips and iconutil are answered here, so no test renders anything real.
+    kit.icon_tools = IconTools(kit.host.run)
+    kit.host = dataclasses.replace(kit.host, run=kit.icon_tools.run)
+    return kit

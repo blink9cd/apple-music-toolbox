@@ -1,8 +1,10 @@
 """The vocabulary every layer of ``swift_gate`` speaks: its records and its exit classes.
 
-Private to ``swift_gate`` -- the ``src/`` dir ``tool_subdirs`` defines, so nothing outside
-this tool folder may import it. The name carries the tool's prefix because a bare
-``model`` in a ``src/`` dir collides with the next tool to want that obvious name.
+Shared with ``signed_app``, which reaches it (its ``RunFn`` and, through
+:mod:`swgate_signing`, the signing records) through that library's front module, so it
+is a named exception to the rule that nothing outside a tool folder imports its
+``src/``. The name carries the tool's prefix because a bare ``model`` in a ``src/`` dir
+collides with the next tool to want that obvious name.
 
 Everything here is here because more than one layer speaks it:
 
@@ -11,8 +13,8 @@ Everything here is here because more than one layer speaks it:
 * the frozen records the layers hand to each other (the signing setting among them, which
   the CLI reads and the sign stage acts on), and the ``SUBJECT_*`` states that tell
   "nothing to gate" apart from a pass and from "could not run";
-* the literals two layers must agree on: the coverage marker the scan and the report both
-  name, and the prerequisite group every exit-2 message points at;
+* the literal two layers must agree on: the coverage marker the scan matches and its
+  findings name;
 * the injected process seam's type, and :func:`os_reason`, the one way the CLI and the
   sign stage name an OS error that stopped a tool from running.
 
@@ -29,11 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-# The prerequisite group that provides the toolchain; every exit-2 message about a
-# missing or unusable toolchain names it, so the fix is one lookup away.
-PREREQ_GROUP = "swift"
-
-# The coverage marker. Spoken by the marker scan and by the documentation.
+# The coverage marker: the scan matches it and its findings name it.
 MARKER_TEXT = "coverage: ignore"
 
 # Subject states. Absence of Swift is "not applicable" (exit 0); Swift this gate cannot
@@ -77,7 +75,7 @@ class Finding:
 
 @dataclass(frozen=True)
 class Config:
-    """Resolved ``[tool.swift_gate]`` settings from the nearest pyproject declaring it."""
+    """Resolved ``[tool.swift_gate]`` settings from the nearest pyproject at or above --path."""
 
     excludes: tuple[Path, ...] = ()
     macos_floor: str | None = None
@@ -129,6 +127,9 @@ class GateOptions:
     min_percent: float = 100.0
     timeout: float = 1200.0
     signing: SigningSetting | None = None
+    # Whether the user named scratch_base (--scratch-path): such a base is judged as
+    # found and never chmodded; the default one is created or tightened to 0700.
+    scratch_base_given: bool = False
     # Where a message shows a path from ``~``; None reads the running user's at run time.
     home: Path | None = None
 

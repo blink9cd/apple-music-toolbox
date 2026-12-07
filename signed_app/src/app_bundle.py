@@ -1,12 +1,16 @@
 """Build a Swift package's executable, assemble it into an `.app` bundle, and sign it.
 
 `swift_build` runs ``swift build -c release`` on the package a caller names, into the
-scratch folder a caller has already made private (never into the checkout, as swift_gate
-builds, and never under a shared temporary folder where another user could swap the
+scratch folder a caller has already made private (never into the checkout, like
+swift_gate's builds, and never under a shared temporary folder where another user could swap the
 product before it is signed), and asks SwiftPM where it put the product rather than
 assuming the layout. `assemble` lays out ``<out>/<app name>/Contents/{MacOS/<executable>,
-Info.plist}`` from the built executable and the property list `info_plist` writes.
-`sign_bundle` signs the bundle and verifies the signature strictly.
+Info.plist}`` from the built executable and the property list `info_plist` writes, and
+copies any resources a caller names (an icon, say) into ``Contents/Resources/``.
+`sign_bundle` signs the bundle and verifies the signature strictly, refusing first an
+output folder that is not a secure path (one another user, or anything above it, could
+change), then signing at the resolved path that check judged; a caller may opt in to
+the hardened runtime and to an entitlements file, which `sign_argv` adds to the call.
 `designated_requirement` reads the signature's designated requirement, which an app can
 record and later demand of its installed bundle through `verify_argv`'s `requirement`.
 
@@ -24,11 +28,14 @@ the shared libraries on `sys.path`. Every tool runs from the entry script's fold
 
 from __future__ import annotations
 
+import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Protocol
@@ -40,21 +47,31 @@ from app_host import Host
 SWIFT_TIMEOUT_S: Final = 900.0
 #: The bound on one codesign call.
 CODESIGN_TIMEOUT_S: Final = 60.0
-#: The bound on one git call.
-GIT_TIMEOUT_S: Final = 5.0
-#: The oldest macOS an app runs on, as each package's platform floor states it.
+#: The bound on one git call: swift_gate's, so a slow git refuses neither tool alone.
+GIT_TIMEOUT_S: Final = swgate_signing.GIT_TIMEOUT_SECONDS
+#: The oldest macOS an app runs on; must equal the package's platform floor (macos_floor).
 MINIMUM_SYSTEM: Final = "14.0"
 #: The bundle's executable folder and its property list, inside `Contents/`.
 _CONTENTS: Final = "Contents"
 _MACOS: Final = "MacOS"
 _INFO_PLIST: Final = "Info.plist"
+#: The folder inside `Contents/` that holds a bundle's resources, an icon among them.
+_RESOURCES: Final = "Resources"
+#: The names that would stay at, or step out of, the Resources folder.
+_DOT_PARTS: Final = frozenset({".", ".."})
 #: codesign --verify's exit for a valid signature that does not meet the -R requirement.
 REQUIREMENT_UNMET_EXIT: Final = 3
 #: The line of ``codesign -d -r-``'s standard output that states the designated
 #: requirement. An implicit one (an ad hoc signature's) is marked as a comment.
 _DESIGNATED: Final = re.compile(r"^(?:# )?designated => (.*)$")
+#: The group and other write bits: either lets someone else swap a bundle in the folder.
+_SHARED_WRITE: Final = stat.S_IWGRP | stat.S_IWOTH
+#: root's user id: a folder of root's is as safe to sign under as one of the user's.
+_ROOT_UID: Final = 0
 #: No extra Info.plist keys: read-only, so the shared default can never be changed.
 _NO_EXTRA: Final[Mapping[str, object]] = MappingProxyType({})
+#: No resources: read-only for the same reason.
+_NO_RESOURCES: Final[Mapping[str, Path]] = MappingProxyType({})
 
 
 class Refused(Exception):
@@ -100,13 +117,20 @@ def bundle_executable(bundle: Path, bundle_info: BundleSpec) -> Path:
 def info_plist(
     bundle_info: BundleSpec,
     *,
-    automation_prompt: str,
+    automation_prompt: str | None = None,
     extra: Mapping[str, object] = _NO_EXTRA,
 ) -> bytes:
     """The bundle's Info.plist: its names, its version, the Automation prompt, and `extra`.
 
-    `extra` is merged last, so a key it holds replaces the one built here.
+    With no `automation_prompt` the bundle states no `NSAppleEventsUsageDescription`, as
+    suits an app that sends no Apple events. `extra` is merged last, so a key it holds
+    replaces the one built here.
     """
+    prompt = (
+        {}
+        if automation_prompt is None
+        else {"NSAppleEventsUsageDescription": automation_prompt}
+    )
     return plistlib.dumps(
         {
             "CFBundleIdentifier": bundle_info.bundle_id,
@@ -118,7 +142,7 @@ def info_plist(
             "CFBundleVersion": bundle_info.version,
             "LSMinimumSystemVersion": MINIMUM_SYSTEM,
             "LSUIElement": True,
-            "NSAppleEventsUsageDescription": automation_prompt,
+            **prompt,
             **extra,
         }
     )
@@ -127,14 +151,19 @@ def info_plist(
 def _run(
     host: Host, argv: list[str], timeout: float
 ) -> subprocess.CompletedProcess[str]:
-    """Run one tool from the entry script's folder; one that cannot run is BuildFailed."""
+    """Run one tool from the entry script's folder; one that cannot run is BuildFailed.
+
+    A timeout says so apart from a tool that never started, since it did start and hung.
+    """
     try:
         return host.run(argv, cwd=host.script.parent, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        raise BuildFailed(f"{argv[0]} timed out after {timeout:g}s") from None
+    except OSError as error:
         raise BuildFailed(f"could not run {argv[0]} ({type(error).__name__})") from None
 
 
-def _last_line(done: subprocess.CompletedProcess[str]) -> str:
+def last_line(done: subprocess.CompletedProcess[str]) -> str:
     """The last line of a tool's output, stderr first, for a one-line failure."""
     lines = (done.stderr or done.stdout).strip().splitlines()
     return lines[-1] if lines else "no output"
@@ -155,7 +184,7 @@ def swift_build(host: Host, package: Path, scratch: Path, executable: str) -> Pa
     done = _run(host, common, SWIFT_TIMEOUT_S)
     if done.returncode != 0:
         raise BuildFailed(
-            f"swift build failed (exit {done.returncode}): {_last_line(done)}"
+            f"swift build failed (exit {done.returncode}): {last_line(done)}"
         )
     where = _run(host, [*common, "--show-bin-path"], SWIFT_TIMEOUT_S)
     lines = where.stdout.strip().splitlines()
@@ -167,16 +196,63 @@ def swift_build(host: Host, package: Path, scratch: Path, executable: str) -> Pa
     return built
 
 
-def assemble(bundle_info: BundleSpec, out_dir: Path, built: Path, plist: bytes) -> Path:
-    """Assemble the bundle in `out_dir` from `built` and the `plist`; return the bundle."""
-    bundle = out_dir / bundle_info.app_name
+def _refuse_resource_names(resources: Mapping[str, Path]) -> None:
+    """Refused when a resource's name is not one plain file name inside Resources/."""
+    for name in resources:
+        if not name or "/" in name or name in _DOT_PARTS:
+            raise Refused(
+                f"a bundle resource's name must be one file name, not {name!r}"
+            )
+
+
+def _resolved_out_dir(out_dir: Path) -> Path:
+    """`out_dir`, made if absent, then made absolute and every link in it resolved.
+
+    It is made before it is resolved because resolving a folder not yet made cannot
+    resolve a link inside it; BuildFailed when it cannot be made or resolved.
+    """
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return Path(os.path.abspath(out_dir)).resolve(strict=True)
+    # A link loop is RuntimeError before Python 3.13 and OSError from it.
+    except (OSError, RuntimeError) as error:
+        raise BuildFailed(
+            f"could not resolve the output folder {out_dir} ({type(error).__name__})"
+        ) from None
+
+
+def assemble(
+    bundle_info: BundleSpec,
+    out_dir: Path,
+    built: Path,
+    plist: bytes,
+    *,
+    resources: Mapping[str, Path] = _NO_RESOURCES,
+) -> Path:
+    """Assemble the bundle in `out_dir` from `built` and the `plist`; return the bundle.
+
+    `out_dir` is made (when absent), made absolute and resolved first, and the bundle is
+    assembled and returned in that resolved folder, so a caller signs (`sign_bundle`,
+    which resolves its folder again) in the very folder the bundle was built in, not
+    wherever a link in the given path later leads. Each of `resources` (a file name in
+    the bundle, and the file to copy there) goes into ``Contents/Resources/``; with
+    none, the bundle has no Resources folder at all.
+    """
+    bundle = _resolved_out_dir(out_dir) / bundle_info.app_name
     if bundle.exists():
-        raise Refused(f"{bundle} already exists; remove it or choose another --out")
+        raise Refused(
+            f"{bundle} already exists; remove it or choose another output folder"
+        )
+    _refuse_resource_names(resources)
     executable = bundle_executable(bundle, bundle_info)
     try:
         executable.parent.mkdir(parents=True)
         shutil.copy2(built, executable)
         (bundle / _CONTENTS / _INFO_PLIST).write_bytes(plist)
+        for name, source in resources.items():
+            folder = bundle / _CONTENTS / _RESOURCES
+            folder.mkdir(exist_ok=True)
+            shutil.copy2(source, folder / name)
     except OSError as error:
         raise BuildFailed(
             f"could not assemble {bundle} ({type(error).__name__})"
@@ -189,14 +265,14 @@ def read_identity(host: Host, signing_config: Path) -> str:
     try:
         roots = (
             *swgate_signing.checkout_roots(
-                host.script.parent, host.run, timeout=GIT_TIMEOUT_S
+                host.script.parent, host.run, timeout=GIT_TIMEOUT_S, home=host.home
             ),
             *swgate_signing.enclosing_checkout(
-                signing_config, host.run, timeout=GIT_TIMEOUT_S
+                signing_config, host.run, timeout=GIT_TIMEOUT_S, home=host.home
             ),
         )
         setting = swgate_signing.read_signing_identity(
-            signing_config, checkout_roots=roots
+            signing_config, checkout_roots=roots, home=host.home
         )
     except swgate_signing.SigningConfigError as error:
         raise Refused(str(error)) from None
@@ -259,8 +335,155 @@ def designated_requirement(host: Host, bundle: Path) -> str:
     return requirement
 
 
-def sign_bundle(host: Host, bundle: Path, identity: str) -> None:
-    """Sign `bundle` with `identity`, then verify the signature strictly."""
-    sign = ["codesign", "--force", "--sign", identity, "--timestamp=none", str(bundle)]
+def sign_argv(
+    bundle: Path,
+    identity: str,
+    *,
+    hardened_runtime: bool = False,
+    entitlements: Path | None = None,
+) -> list[str]:
+    """The codesign call that signs `bundle` with `identity`.
+
+    With `hardened_runtime` the signature carries the hardened runtime
+    (``--options runtime``), so the loader ignores ``DYLD_`` variables and loads only
+    libraries Apple or the app's own team signed. With `entitlements`, that property list
+    is signed in as the app's entitlements. Both are off by default, so a caller that asks
+    for neither keeps the call it always had.
+    """
+    runtime = ["--options", "runtime"] if hardened_runtime else []
+    granted = [] if entitlements is None else ["--entitlements", str(entitlements)]
+    return [
+        "codesign",
+        "--force",
+        "--sign",
+        identity,
+        "--timestamp=none",
+        *runtime,
+        *granted,
+        str(bundle),
+    ]
+
+
+def _running_uid() -> int | None:  # pragma: only-on posix
+    """The running user's id, or None on Windows, which has no POSIX uid."""
+    if sys.platform == "win32":  # pragma: only-on win32
+        return None
+    return os.getuid()
+
+
+def _canonical_folder(folder: Path, shown: str) -> Path:
+    """`folder` made absolute against this process's working folder, every link resolved.
+
+    Refused when it cannot be resolved (missing, or a link loop), so the check never
+    fails open.
+    """
+    try:
+        return Path(os.path.abspath(folder)).resolve(strict=True)
+    # A link loop is RuntimeError before Python 3.13 and OSError from it.
+    except (OSError, RuntimeError) as error:
+        raise Refused(
+            f"could not check the output folder {shown} ({type(error).__name__}); "
+            "refusing to sign there"
+        ) from None
+
+
+def _secure_levels(canonical: Path) -> list[Path]:
+    """Every folder from the root down to `canonical`, root first."""
+    return [*reversed(canonical.parents), canonical]
+
+
+def _judge_posix_owner_and_mode(
+    where: str, status: os.stat_result, *, final: bool
+) -> None:  # pragma: only-on posix
+    """Refused unless `status` is owned and moded safely under POSIX rules."""
+    uid = _running_uid()
+    owners = (uid,) if final else (uid, _ROOT_UID)
+    if status.st_uid not in owners:
+        raise Refused(f"{where} belongs to another user; refusing to sign there")
+    mode = stat.S_IMODE(status.st_mode)
+    if mode & _SHARED_WRITE and (final or not mode & stat.S_ISVTX):
+        raise Refused(
+            f"{where} has mode {mode:04o}, which lets group or others write it: run "
+            "chmod go-w on it, or choose another output folder"
+        )
+
+
+def _judge_level(
+    level: Path, status: os.stat_result, *, final: bool, home: Path, shown: str
+) -> None:
+    """Refused unless `level` is a real folder, owned and moded so that it is safe here.
+
+    The output folder itself (`final`) must be the user's own and not group or other
+    writable at all. A folder above it may be root's too, and may be writable by others
+    only when sticky: then no one but an entry's owning user (the user or root, as every level
+    below is held to) can move or replace that entry. On Windows, which has no POSIX
+    owners or directory mode bits, only the real-folder check applies.
+    """
+    where = (
+        f"the output folder {shown}"
+        if final
+        else f"the folder {swgate_signing.render_path(level, home)} above the output "
+        f"folder {shown}"
+    )
+    if not stat.S_ISDIR(status.st_mode):
+        raise Refused(f"{where} is not a folder (a link?); refusing to sign there")
+    if sys.platform == "win32":  # pragma: only-on win32
+        return
+    _judge_posix_owner_and_mode(where, status, final=final)  # pragma: only-on posix
+
+
+def require_signable_folder(
+    folder: Path, home: Path, *, lstat: Callable[[Path], os.stat_result] = os.lstat
+) -> Path:
+    """The resolved `folder`, once it and every folder above it are safe to sign in.
+
+    The bundle a caller signs sits in `folder` (its output folder) between assembly and
+    signing; a folder another user could change, or one reached through anything they
+    could change, would let them put a bundle of their own there for the identity to
+    sign. So `folder` is made absolute and resolved once, and every folder from the root
+    down to it is judged as a secure path, read by `lstat`, which never follows a link:
+    each must be a real folder, not a link; the output folder must be the user's own and
+    not group or other writable; a folder above it may be the user's or root's, and
+    writable by others only when sticky (as ``/tmp`` is). The caller signs at the
+    returned path, which no other user can redirect. Folders are judged as found, never
+    chmodded: they are the caller's choice. Anything that cannot be checked is Refused
+    too, so the check never fails open.
+    """
+    shown = swgate_signing.render_path(folder, home)
+    canonical = _canonical_folder(folder, shown)
+    for level in _secure_levels(canonical):
+        try:
+            status = lstat(level)
+        except OSError as error:
+            raise Refused(
+                f"could not check the output folder {shown} ({type(error).__name__}); "
+                "refusing to sign there"
+            ) from None
+        _judge_level(level, status, final=level == canonical, home=home, shown=shown)
+    return canonical
+
+
+def sign_bundle(
+    host: Host,
+    bundle: Path,
+    identity: str,
+    *,
+    hardened_runtime: bool = False,
+    entitlements: Path | None = None,
+) -> None:
+    """Sign `bundle` with `identity`, then verify the signature strictly.
+
+    `hardened_runtime` and `entitlements` are `sign_argv`'s, and off by default. The
+    folder holding `bundle` is judged first (`require_signable_folder`), so nothing is
+    signed where another user could have swapped the bundle since it was assembled, and
+    codesign is handed the bundle in the resolved folder that check judged. Both paths
+    are made absolute here, against this process's working folder, since codesign runs
+    from the entry script's.
+    """
+    signed = require_signable_folder(bundle.parent, host.home) / bundle.name
+    granted = None if entitlements is None else Path(os.path.abspath(entitlements))
+    sign = sign_argv(
+        signed, identity, hardened_runtime=hardened_runtime, entitlements=granted
+    )
     _codesign(host, identity, "sign", sign)
-    _codesign(host, identity, "verify", verify_argv(bundle))
+    _codesign(host, identity, "verify", verify_argv(signed))

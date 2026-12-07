@@ -2,6 +2,64 @@
 
 Notable changes to this project, newest first.
 
+## 0.5.0 - 2026-12-06
+
+### Added
+
+- `scrobbler` gains `status --json`, emitting a machine-readable status object matching the
+  text report's verdict, reasons, and rows.
+- `scrobbler` renders and embeds an app icon (`AppIcon.icns`) from committed SVG drawings
+  at build time through `signed_app`'s `app_icon` module and the newly bundled
+  `inkscape_locate` shared library (requiring Inkscape on `PATH`, via `$INKSCAPE`, or at
+  `/Applications/Inkscape.app`).
+- `runner` and `scrobbler` sign their app bundles with the macOS hardened runtime
+  (`--options runtime`) and an `entitlements.plist` granting
+  `com.apple.security.automation.apple-events`.
+- `runner` scrubs the environment handed to its child process through an explicit
+  allowlist (`HOME`, `PATH`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `SSH_AUTH_SOCK`,
+  `__CF_USER_TEXT_ENCODING`, and `LC_*`) while unconditionally stripping `PYTHON*`,
+  `DYLD_*`, and `__PYVENV_LAUNCHER__`, passing raw bytes unchanged.
+- `scrobbler` and `runner` LaunchAgent plists set `AssociatedBundleIdentifiers` so macOS
+  Login Items groups each agent under its signed app.
+- `library_audit --decode` enforces a 512 MiB process-tree memory limit alongside its
+  120-second timeout on `/usr/bin/afconvert` through `bounded_run`, refusing to run if
+  the memory watchdog cannot observe the child tree.
+- `bounded_run` adds process-tree memory limiting (`memory_limit=`) and a streaming
+  subprocess entry point (`stream_bounded`) under the same tree-kill and memory bounds.
+- `launchd_agent` adds `enable`, `disable`, disabled-state reading, `daily_at`
+  scheduling, and an LWCR classifier.
+
+### Changed
+
+- `scrobbler` writes its initial `status.json` immediately on startup before querying
+  Music.app, so `install` observes the running process without waiting on a slow
+  Music.app check or Automation prompt.
+- `scrobbler` runs its LaunchAgent at Standard process priority and reports both a
+  waiting permission prompt and a stalled Music.app when Music does not answer within
+  the prompt limit.
+- `signed_app` and `swift_gate` invoke `codesign`, `sips`, and `iconutil` by `/usr/bin`
+  absolute path, validate every ancestor of signing and scratch directories without
+  following symlinks, and read signing settings safely while dropping local git
+  environment overrides.
+- `tag_refresh` guards its optional `mutagen` ID3 album-tag parser against arbitrary
+  parser exceptions on malformed frames and adds property-based fuzz tests.
+- `phone_audit` bounds integer digit widths in its `afcclient` listing parser so
+  oversized numeric fields land in `unparsed` instead of raising `ValueError`, and sets
+  `PRAGMA trusted_schema = OFF` and `PRAGMA query_only = ON` before querying the copied
+  SQLite database.
+
+### Fixed
+
+- `launchd_agent` runs `launchctl enable` before bootstrapping an agent, handles corrupt
+  installed plists and unknown XML encodings as `LaunchdError` instead of tracebacks,
+  and recognizes a `cdhash` nested under `$and` in LWCR dictionaries.
+- `swift_gate` reads coverage reports only from inside the run's scratch directory,
+  refuses deeply nested JSON and symlink loops cleanly, and cleans up newly created
+  scratch directories when the manifest stage fails.
+- `README.md` and companion docs fix standalone-use gaps (documenting the Inkscape
+  prerequisite for `scrobbler`, listing `inkscape_locate`, and removing internal
+  references and broken links).
+
 ## 0.4.0 - 2026-11-17
 
 ### Added

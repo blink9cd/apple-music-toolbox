@@ -2,8 +2,8 @@
 
 Test support, never a suite: the differential property test runs this and the live
 ``swgate_signing.redact`` over the same generated lines and asserts that the live one
-never keeps a name this one removed. Copied verbatim from ``src/swgate_signing.py`` as it
-landed in that earlier release (the home-path rendering left out, since no test here
+never keeps a name this one removed. Copied verbatim from ``src/swgate_signing.py`` as an
+earlier version shipped it (the home-path rendering left out, since no test here
 passes a home), so it must NOT be edited to track the live module: its whole value is
 that it stays the old behavior.
 """

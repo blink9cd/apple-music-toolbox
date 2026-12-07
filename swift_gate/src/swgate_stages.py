@@ -10,7 +10,7 @@ options.
 
 A stage that cannot even ask its question raises (``ParseError``,
 :class:`SwiftLaunchError` for a ``swift`` that cannot be launched, :class:`ScratchError`
-for a scratch dir that cannot be created or cleared, or any other ``OSError`` as itself:
+for a scratch dir that cannot be created, secured or cleared, or any other ``OSError`` as itself:
 exit 2 at the caller); a stage that got an answer it did not like either returns a
 terminal result (a failed build or test run) or records a finding and lets the pipeline
 continue, so one run reports a manifest finding and the coverage shortfall together.
@@ -27,7 +27,6 @@ of the built products, made in a temp dir of their own.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -48,13 +47,24 @@ from swgate_model import (
     Subject,
     os_reason,
 )
+
+# Re-exported: the scratch rules live in their own module, and every caller and suite
+# reaches them through this one.
+from swgate_scratch import ScratchError as ScratchError
+from swgate_scratch import canonical_base as canonical_base
+from swgate_scratch import cleanup_unused_scratch as cleanup_unused_scratch
+from swgate_scratch import default_scratch_base as default_scratch_base
+from swgate_scratch import make_base_private as make_base_private
+from swgate_scratch import prepare_scratch as prepare_scratch
+from swgate_scratch import scratch_for as scratch_for
+from swgate_scratch import secure_given_base as secure_given_base
 from swgate_signing import home_or_default, redact, render_identity, render_path
 from swgate_subject import MANIFEST, package_sources
 
-_SCRATCH_DIRNAME = "swift_gate"
-_SCRATCH_HASH_CHARS = 16
 _WARN_FLAGS = ("-Xswiftc", "-warnings-as-errors")
 _CODECOV_GLOB = "codecov/*.json"
+# Where SwiftPM puts dependencies under the scratch dir: their files are theirs.
+_DEPENDENCY_DIRS = frozenset({"checkouts", "repositories", "artifacts"})
 # LLVM's profile counters are plain, non-atomic increments, and swift-testing runs a
 # package's tests in parallel in one process unless told otherwise (SwiftPM's own
 # "default: --no-parallel" is XCTest's). Two tests bumping one function's entry counter
@@ -63,50 +73,10 @@ _CODECOV_GLOB = "codecov/*.json"
 # exactly. Measured: 8 parallel tests of a million calls each recorded 3.9M to 4.7M
 # entries; serially, 8,000,000 every run.
 _SERIAL_FLAG = "--no-parallel"
-_CODESIGN = "codesign"
+# By absolute path: the system codesign, never whichever one is first on PATH. swift
+# stays a PATH lookup (or --swift), since its toolchain is the user's choice.
+_CODESIGN = "/usr/bin/codesign"
 _SIGN_STAGE = "sign"
-
-
-def default_scratch_base() -> Path:
-    """``<tempdir>/swift_gate``: the base every package's scratch dir sits under."""
-    return Path(tempfile.gettempdir()) / _SCRATCH_DIRNAME
-
-
-def scratch_for(package: Path, base: Path) -> Path:
-    """The package's own scratch dir: *base* / the first 16 hex of its path's sha256.
-
-    Keyed on the resolved path so two packages never share build state, and rooted
-    outside the checkout so a gate run never writes into the tree it gates.
-    """
-    digest = hashlib.sha256(str(package.resolve()).encode("utf-8")).hexdigest()
-    return base / digest[:_SCRATCH_HASH_CHARS]
-
-
-class ScratchError(Exception):
-    """The package's scratch dir could not be created or cleared; carries the OS error.
-
-    Its own type, not an ``OSError``, so the caller's ``OSError`` handler can
-    never catch it: *action* names what failed (``create``, ``clear``) and *error* is the
-    original, whose text carries the absolute scratch path and is never shown.
-    """
-
-    def __init__(self, action: str, error: OSError) -> None:
-        """Record the failed action and the OS error behind it."""
-        super().__init__(action)
-        self.action = action
-        self.error = error
-
-
-def prepare_scratch(scratch: Path) -> None:
-    """Create *scratch* (and its base) before any ``swift`` call names it.
-
-    SwiftPM would create it itself, but a failure there would surface as a failed or
-    unlaunchable ``swift`` command; made here, it is reported as what it is.
-    """
-    try:
-        scratch.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise ScratchError("create", exc) from exc
 
 
 class SwiftLaunchError(Exception):
@@ -227,12 +197,56 @@ def build_stage(ctx: StageContext, progress: Progress) -> GateResult | None:
 
 
 def _clear_stale_reports(scratch: Path) -> None:
-    """Delete every earlier coverage report under *scratch*; a failure is a ScratchError."""
+    """Delete every earlier coverage report under *scratch*; a failure is a ScratchError.
+
+    SwiftPM's dependency folders are skipped: a file a dependency commits under its own
+    ``codecov/`` folder is not a report of this run.
+    """
     try:
-        for stale in scratch.rglob(_CODECOV_GLOB):
+        for stale in _stale_reports(scratch):
             stale.unlink()
     except OSError as exc:
         raise ScratchError("clear", exc) from exc
+
+
+def _stale_reports(scratch: Path) -> list[Path]:
+    """The coverage reports under *scratch*, outside SwiftPM's dependency folders."""
+    found = list(scratch.glob(_CODECOV_GLOB))
+    for child in sorted(scratch.iterdir()):
+        # A link is skipped as rglob skips one below: SwiftPM links `debug` to its
+        # triple's folder, and following it would find each report twice.
+        if child.is_dir() and not child.is_symlink():
+            if child.name not in _DEPENDENCY_DIRS:
+                found.extend(child.rglob(_CODECOV_GLOB))
+    return found
+
+
+def _report_path(stdout: str, scratch: Path) -> Path | None:
+    """The last line of *stdout* that is an absolute ``.json`` path, if inside *scratch*.
+
+    SwiftPM can print other lines around the path: one that found the package's lock held
+    by another SwiftPM process says "Another instance of SwiftPM is already running ...,
+    waiting until that process has finished execution...", waits, and then answers. Such a
+    line is skipped rather than read as the path; with no path line at all the caller
+    reports no coverage report and shows the whole output, the waiting line included.
+
+    The path is output, not a promise, so the last path line is accepted only when it
+    resolves (symlinks and ``..`` followed) to an existing file inside the run's own
+    *scratch* dir, where the test run writes the report; a path anywhere else is None, so
+    no file outside the scratch dir is ever read as the report. So is one that does not
+    resolve: a missing file, or a symlink loop, which Python below 3.13 raises as
+    RuntimeError and later versions as OSError (a non-strict resolve would instead answer
+    the loop's own path, inside scratch).
+    """
+    for line in reversed(stdout.splitlines()):
+        candidate = Path(line.strip())
+        if candidate.is_absolute() and candidate.suffix == ".json":
+            try:
+                resolved = candidate.resolve(strict=True)
+            except (OSError, RuntimeError):
+                return None
+            return resolved if resolved.is_relative_to(scratch.resolve()) else None
+    return None
 
 
 def swift_test_stage(ctx: StageContext, progress: Progress) -> GateResult | None:
@@ -259,14 +273,13 @@ def swift_test_stage(ctx: StageContext, progress: Progress) -> GateResult | None
             tuple(progress.findings),
         )
     where = ctx.swift(
-        "codecov-path",
+        "test",
         "test",
         "--show-codecov-path",
         "--scratch-path",
         str(ctx.scratch),
     )
-    lines = where.stdout.strip().splitlines()
-    report = Path(lines[-1].strip()) if where.returncode == 0 and lines else None
+    report = _report_path(where.stdout, ctx.scratch) if where.returncode == 0 else None
     if report is None or not report.is_file():
         return GateResult(
             1,
@@ -334,7 +347,7 @@ def sign_stage(
 def _bin_path(ctx: StageContext) -> Path | None:
     """Where SwiftPM put the built products, asked of SwiftPM; None when it would not say."""
     where = ctx.swift(
-        "bin-path", "build", "--show-bin-path", "--scratch-path", str(ctx.scratch)
+        _SIGN_STAGE, "build", "--show-bin-path", "--scratch-path", str(ctx.scratch)
     )
     lines = where.stdout.strip().splitlines()
     return Path(lines[-1].strip()) if where.returncode == 0 and lines else None
@@ -418,7 +431,9 @@ def run_stages(
     first, so a scratch failure raises :class:`ScratchError` before any stage runs.
     """
     scratch = scratch_for(subject.root, opts.scratch_base)
-    prepare_scratch(scratch)
+    base_existed = opts.scratch_base.exists()
+    scratch_existed = scratch.exists()
+    prepare_scratch(scratch, opts.scratch_base, given=opts.scratch_base_given)
     ctx = StageContext(
         subject,
         opts,
@@ -427,11 +442,14 @@ def run_stages(
         codesign if codesign is not None else run,
     )
     progress = Progress()
+    manifest_ok = False
     try:
         for stage in STAGES:
             result = stage(ctx, progress)
             if result is not None:
                 return result
+            if stage is manifest_stage:
+                manifest_ok = True
         return FINISH(ctx, progress, VERDICT(ctx, progress))
     except StageTimeout as exc:
         return GateResult(
@@ -439,3 +457,8 @@ def run_stages(
             f"{exc.stage} stage timed out after {opts.timeout:g}s",
             tuple(progress.findings),
         )
+    finally:
+        if not manifest_ok and not scratch_existed:
+            cleanup_unused_scratch(
+                scratch, opts.scratch_base, remove_base=not base_existed
+            )

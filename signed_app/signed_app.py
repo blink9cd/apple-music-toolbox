@@ -3,8 +3,9 @@
 A signed app here is a Swift package built in release, assembled into an `.app` bundle,
 signed and verified with a local codesign identity, and put in place for launchd. The
 steps every such app shares live in the modules under ``src/``: `app_host` (the
-injectable process facts), `app_bundle` (build, Info.plist, assemble, identity, sign)
-and `app_install` (private folders, the bundle swap, the linked-worktree refusal). An
+injectable process facts), `app_bundle` (build, Info.plist, assemble, identity, sign),
+`app_install` (private folders, the bundle swap, the linked-worktree refusal) and
+`app_icon` (an SVG made into the bundle's `.icns`, with inkscape_locate's Inkscape). An
 app's own CLI supplies its names, folders and messages, and calls them. See
 ``signed_app.md``.
 
@@ -34,6 +35,8 @@ _LIBRARIES: Final = (
     ("bounded_run", "bounded_run"),
     ("launchd_agent", "launchd_agent"),
     ("swift_gate/src", "swgate_signing"),
+    # inkscape_locate owns finding Inkscape, which app_icon's render needs.
+    ("inkscape_locate", "inkscape_locate"),
 )
 sys.path += [
     str(Path(__file__).resolve().parents[1] / folder_name)

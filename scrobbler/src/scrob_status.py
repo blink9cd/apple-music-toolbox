@@ -90,7 +90,8 @@ _STUCK_ERRORS: Final = ("token refused", "queue unreadable", "queue unwritable")
 _STUCK_PREFIXES: Final = ("token unreadable: ", "config refused: ")
 _SECONDS_PER_MINUTE: Final = 60
 _NONE: Final = "none"
-_VERDICTS: Final = {
+#: The verdict line's words, by exit code; public so the JSON form uses the same ones.
+VERDICTS: Final = {
     EXIT_HEALTHY: "HEALTHY",
     EXIT_ATTENTION: "NEEDS ATTENTION",
     EXIT_CANNOT_JUDGE: "CANNOT JUDGE",
@@ -397,11 +398,13 @@ def judge_app_status(
             "Security, Automation"
         )
     # A stopped app's pending time is stale, and its heartbeat reason says what is wrong.
+    # The app cannot tell an unanswered prompt from a Music that has hung (a stalled Music
+    # leaves the request waiting just the same), so the reason names both.
     asked = status.automation_asked_at
     if not stopped and asked is not None and now - asked > PROMPT_LIMIT_S:
         found.attention(
-            f"an Automation prompt for Music has waited {int(now - asked)} s: it "
-            "needs an answer on the Mac's screen"
+            f"Music has not answered for {int(now - asked)} s: a permission prompt may "
+            "be waiting on screen, or Music may be stuck (bring it to the front)"
         )
     _judge_queue(found, status, paths, now)
 
@@ -466,7 +469,7 @@ def gather_status(
 def format_lines(report: StatusReport) -> list[str]:
     """What `status` prints: the verdict, each reason, then the rows as a table."""
     code = report.exit_code
-    lines = [f"{STEM}: {_VERDICTS[code]} (exit {code})"]
+    lines = [f"{STEM}: {VERDICTS[code]} (exit {code})"]
     lines += [f"- {reason.kind}: {reason.text}" for reason in report.reasons]
     lines += ["", "| Item | State |", "| --- | --- |"]
     lines += [f"| {label} | {value} |" for label, value in report.rows]

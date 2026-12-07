@@ -259,11 +259,15 @@ checks above, which take a placeholder's tags from its Music.app track instead.
    temporary folder the tool makes (readable by this user only) and removes, never beside
    the audio, and each copy deleted as soon as its decode ends. Each call runs through
    `bounded_run` with a 120 s bound (`DECODE_TIMEOUT_S` in `src/audit_sync.py`: a 7-minute
-   320 kbps track decoded in well under 5 s). A non-zero exit, or the bound passing, is a
-   finding with `afconvert`'s last line (stderr first, then stdout, else its exit code).
+   320 kbps track decoded in well under 5 s) and a 512 MiB memory bound over its process
+   tree (`DECODE_MEMORY_LIMIT`: `afconvert` streams, and decoded an hour-long track at under
+   10 MiB resident). A non-zero exit is a finding with `afconvert`'s last line (stderr
+   first, then stdout, else its exit code); a decode killed at either bound is a finding
+   naming that bound.
    Placeholders and files that cannot be read are skipped and counted, never decoded. One
-   progress line goes to stderr per 500 files. An `afconvert` that cannot be started at all
-   ends the run with exit `2` and no report. A pass is not proof: `afconvert` tolerates
+   progress line goes to stderr per 500 files. An `afconvert` that cannot be started at all,
+   or one whose memory the watchdog cannot read (which says nothing about the file), ends
+   the run with exit `2` and no report. A pass is not proof: `afconvert` tolerates
    some damage, so a file that decodes may still fail elsewhere.
 
 ```text
@@ -462,7 +466,7 @@ re-run before acting on it.
 | --- | --- |
 | `0` | Nothing found. Cloud-only and outside-the-library tracks are tallies, not findings. |
 | `1` | Findings: anything listed in a section, the sync sections included, or an unparsed listing row. |
-| `2` | Could not start or run: not macOS, Music.app not running or the probe unanswered, `--library` not a readable folder, bad options (`--format html` without `--report` among them), a `--report` inside a git working tree or in a folder that does not exist (asked at start and again just before the write), a Music.app call that failed or timed out, a listing that did not account for its range, a library that changed during the audit, an `afconvert` that could not be started (`--decode`), or a report that could not be written. |
+| `2` | Could not start or run: not macOS, Music.app not running or the probe unanswered, `--library` not a readable folder, bad options (`--format html` without `--report` among them), a `--report` inside a git working tree or in a folder that does not exist (asked at start and again just before the write), a Music.app call that failed or timed out, a listing that did not account for its range, a library that changed during the audit, an `afconvert` that could not be started or whose memory could not be watched (`--decode`), or a report that could not be written. |
 | `130` | Ctrl-C: before the report, nothing is printed or written; while it is delivered, a `--report` file is left as it was and printed text may stop part way. |
 
 ## Tests
@@ -472,9 +476,17 @@ library, the network, or anything outside a temporary directory: every call goes
 fake runner that plays `osascript` from an invented library and records each argument list,
 so a suite asserts that the `is running` probe came first and that nothing but the three
 reading scripts was ever sent. The access check and the decoder are fakes too: no test
-reaches `afconvert`, and a run without `--decode` fails if the decoder is called at all. An
+of the audit reaches `afconvert`, and a run without `--decode` fails if the decoder is called
+at all. An
 iCloud placeholder cannot be made in a test, so its `stat` flag is invented, and the tag
 reader those suites hand in fails the test if it is ever asked for a placeholder's tags.
+The tag reader's own fuzz target, `read_file_tags`, has a property that writes arbitrary
+bytes behind each container's opening under every collected suffix, into a temporary
+folder, and requires real mutagen to answer through it, never to raise.
+
+The decode's `afconvert` call is stress-tested on malformed synthetic audio, under its own
+timeout and memory bound, where this toolbox is developed. That stress test needs a stress
+harness this repository does not carry, so it is not shipped here.
 
 One suite does reach Music.app, and only when asked: `tests/test_audit_live.py` makes the
 count and then one listing of at most the first 50 tracks, through the same two scripts and

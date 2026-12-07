@@ -6,6 +6,8 @@
 	<string>Listensmith Scrobbler</string>
 	<key>CFBundleExecutable</key>
 	<string>scrobbler</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.listensmith.scrobbler</string>
 	<key>CFBundleName</key>

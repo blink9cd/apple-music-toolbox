@@ -9,6 +9,8 @@ fixtures build their kit on this one and add what only that app has.
 
 `FAKE_IDENTITY` is an obvious fake signing identity whose name and team ID a test asserts
 appear nowhere in any output. `InventedSpec` is an invented bundle's names.
+`IconTools` plays inkscape, sips and iconutil for `app_icon`: it records each call and
+writes the one output the call names, or fails the tool a test names.
 
 Entry point assumptions: imported only, by the suites in this folder and by an app's own
 fixtures; importing it imports `signed_app`, the front module beside this folder, which
@@ -85,7 +87,7 @@ CASE_INSENSITIVE_TMP: Final = temporary_volume_ignores_case()
 
 @dataclass(frozen=True)
 class InventedSpec:
-    """An invented bundle's names, as a `app_bundle.BundleSpec` reads them."""
+    """An invented bundle's names, as an `app_bundle.BundleSpec` reads them."""
 
     bundle_id: str = "local.invented.example"
     display_name: str = "Invented Example"
@@ -192,6 +194,8 @@ class FakeTools:
     #: Tools that cannot be run at all.
     missing: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
+    #: Each git call's bound, in call order.
+    git_timeouts: list[float] = field(default_factory=list)
 
     def run(
         self, argv: Sequence[str], *, cwd: Path, timeout: float
@@ -199,6 +203,8 @@ class FakeTools:
         """Answer one call, logging it."""
         args = list(argv)
         self.calls.append(args)
+        if args[0] == "git":
+            self.git_timeouts.append(timeout)
         if args[0] in self.missing:
             raise FileNotFoundError(args[0])
         if args[0] == "git":
@@ -256,6 +262,49 @@ class FakeTools:
         return done(args, self.verify_rc, err=self.verify_output)
 
 
+#: The option before the output path each icon tool names; inkscape's is joined to it.
+_OUTPUT_FLAGS: Final = {"sips": "--out", "iconutil": "-o"}
+_INKSCAPE_OUTPUT: Final = "--export-filename="
+
+
+@dataclass
+class IconTools:
+    """inkscape, sips and iconutil, answered here; every other call goes to `base`."""
+
+    base: Callable[..., subprocess.CompletedProcess[str]]
+    #: Every icon-tool call, in order.
+    calls: list[list[str]] = field(default_factory=list)
+    #: The tool to fail, by file name, and the exit it fails with.
+    failing: str = ""
+    rc: int = 1
+
+    def fail(self, tool: str) -> None:
+        """Make `tool` exit nonzero from now on."""
+        self.failing = tool
+
+    @staticmethod
+    def output(argv: Sequence[str]) -> Path:
+        """The output file `argv` names."""
+        tool = Path(argv[0]).name
+        if tool == "inkscape":
+            (named,) = [a for a in argv if a.startswith(_INKSCAPE_OUTPUT)]
+            return Path(named.removeprefix(_INKSCAPE_OUTPUT))
+        return Path(argv[list(argv).index(_OUTPUT_FLAGS[tool]) + 1])
+
+    def run(
+        self, argv: Sequence[str], *, cwd: Path, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        """An icon tool's answer: its output written, or the scripted failure."""
+        tool = Path(argv[0]).name
+        if tool not in ("inkscape", *_OUTPUT_FLAGS):
+            return self.base(argv, cwd=cwd, timeout=timeout)
+        self.calls.append(list(argv))
+        if tool == self.failing:
+            return done(list(argv), self.rc, err=f"{tool}: invented failure\n")
+        self.output(argv).write_bytes(f"{tool} output\n".encode())
+        return done(list(argv), 0)
+
+
 @dataclass
 class HostKit:
     """A fake host and the fakes, folders and streams behind it."""
@@ -305,5 +354,8 @@ def make_host_kit(test: unittest.TestCase, *, script: str, product: str) -> Host
         run=tools.run,
         out=out,
         err=err,
+        # Beside the home and absent unless a test writes it: an absent fstab reads as
+        # "no scratch volume", and the real /etc/fstab is never read.
+        fstab=root / "fstab",
     )
     return HostKit(host, home, checkout, clock, launchd, tools, log, out, err)

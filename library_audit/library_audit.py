@@ -103,12 +103,15 @@ class Wiring:
 def real_decode_run(
     argv: list[str], timeout: float
 ) -> subprocess.CompletedProcess[str]:
-    """Run one decode through `bounded_run`, which kills the whole tree at *timeout*.
+    """Run one decode through `bounded_run`, bounded in time and in memory.
 
-    Excluded from coverage as the real-process seam every test replaces.
+    Past *timeout*, or past `audit_sync.DECODE_MEMORY_LIMIT` over its process tree, the
+    whole tree is killed and `bounded_run` raises (a ``SubprocessError`` either way).
     """
-    return bounded_run.run_bounded(  # pragma: no cover - real-process IO seam, see docstring
-        argv, timeout=timeout
+    # The memory bound kills a decoder running away on a damaged file. This call is
+    # stress-tested where the toolbox is developed; that test is not shipped here.
+    return bounded_run.run_bounded(
+        argv, timeout=timeout, memory_limit=audit_sync.DECODE_MEMORY_LIMIT
     )
 
 
@@ -433,7 +436,8 @@ def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> 
         return audit_report.EXIT_USAGE
     try:
         audit = _audit(Path(os.path.abspath(args.library)), wiring, bool(args.decode))
-    # An afconvert that cannot start (--decode) cannot run the audit either.
+    # An afconvert that cannot start, or whose memory cannot be watched (--decode),
+    # cannot run the audit either: neither says anything about a file.
     except (_CannotStart, audit_sync.DecodeUnavailable) as refusal:
         _notice(f"{parser.prog}: {refusal}")
         return audit_report.EXIT_USAGE

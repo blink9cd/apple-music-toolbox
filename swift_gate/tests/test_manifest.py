@@ -13,15 +13,20 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from _fixtures import dump_package, write  # noqa: E402 - fixtures bootstrap sys.path
+from _fixtures import dump_package, unrouted, write  # noqa: E402 - fixtures bootstrap sys.path
+from _json_fuzz import JSON_VALUES, mutated  # noqa: E402 - same
 
 import swgate_config  # noqa: E402 - on sys.path via _fixtures
 import swgate_manifest  # noqa: E402 - same
 from swgate_model import ConfigError, ParseError  # noqa: E402 - same
 
+
+#: JSON nested deeper than the parser's recursion limit: ``json.loads`` raises
+#: RecursionError, not ValueError, on it (a regression seed for both parsers' properties).
+_TOO_DEEP = "[" * 1_000_000
 
 # The deterministic profile fuzz_gate's convention registers (fuzz_gate.md, "Determinism"):
 # derandomized so the in-suite run is reproducible, with no per-example deadline and no
@@ -103,11 +108,36 @@ class ParseTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ParseError):
                 swgate_manifest.parse_dump_package(json.dumps(bad))
 
+    def test_json_nested_too_deep_is_a_parse_error(self) -> None:
+        # L5: RecursionError escaped the ValueError handler as a traceback.
+        with self.assertRaises(ParseError) as caught:
+            swgate_manifest.parse_dump_package(_TOO_DEEP)
+        self.assertIn("not JSON", str(caught.exception))
+
     @given(st.text(max_size=200))
+    @example(_TOO_DEEP)
     def test_fuzz_parse_dump_package(self, text: str) -> None:
         """Never-crash: any text parses to facts or raises ParseError, nothing else."""
         try:
             swgate_manifest.parse_dump_package(text)
+        except ParseError:
+            pass
+
+    # fuzz-explore: parse_dump_package
+    @given(JSON_VALUES)
+    def test_any_json_value_parses_or_is_a_parse_error(self, value: object) -> None:
+        try:
+            swgate_manifest.parse_dump_package(json.dumps(value))
+        except ParseError:
+            pass
+
+    # fuzz-explore: parse_dump_package
+    @given(mutated(dump_package()))
+    def test_a_mutated_dump_parses_or_is_a_parse_error(
+        self, data: dict[str, object]
+    ) -> None:
+        try:
+            swgate_manifest.parse_dump_package(json.dumps(data))
         except ParseError:
             pass
 
@@ -204,7 +234,7 @@ class FloorConfigTests(unittest.TestCase):
                     swgate_config.read_config(root / "pkg")
                 message = str(ctx.exception)
                 self.assertNotIn(str(root), message)
-                self.assertIn("../pyproject.toml", message)
+                self.assertIn(str(Path("..") / "pyproject.toml"), message)
 
     def test_an_unreadable_config_message_carries_no_absolute_path(self) -> None:
         absolute = Path("/nonexistent/pyproject.toml").resolve()
@@ -244,7 +274,7 @@ class FloorConfigTests(unittest.TestCase):
             write(root / "pyproject.toml", "[tool.swift_gate]\nexclude = []\n")
             write(root / "pkg" / "Package.swift", "// swift-tools-version: 6.0\n")
             err = io.StringIO()
-            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            with redirect_stdout(io.StringIO()), redirect_stderr(err), unrouted():
                 code = swift_gate.main(["--path", str(root)])
         self.assertEqual(code, 2)
         self.assertIn("macos_floor", err.getvalue())

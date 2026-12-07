@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _fixtures import FLOORPKG, write
+from _fixtures import FLOORPKG, unrouted, write
 
 import swift_gate
 
@@ -48,7 +48,7 @@ class LiveFloorPackageTests(unittest.TestCase):
                 self.assertIn(_UNTESTED_CASE, text)
                 write(tests, text.replace(_UNTESTED_CASE, ""))
             out = io.StringIO()
-            with redirect_stdout(out), redirect_stderr(out):
+            with redirect_stdout(out), redirect_stderr(out), unrouted():
                 code = swift_gate.main(
                     ["--path", str(root), "--scratch-path", str(root / "scratch")]
                 )

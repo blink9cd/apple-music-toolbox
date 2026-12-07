@@ -14,7 +14,7 @@ let package = Package(
     .executableTarget(name: "runner", dependencies: ["RunnerCore", "RunnerLive"]),
     // The unit tests never see the live layer: nothing they run can spawn a process.
     .testTarget(name: "RunnerCoreTests", dependencies: ["RunnerCore"]),
-    // Spawns /usr/bin/true and /bin/sh only, and only with RUNNER_LIVE=1.
+    // Spawns /usr/bin/true, /bin/sh and /usr/bin/python3 only, and only with RUNNER_LIVE=1.
     .testTarget(name: "RunnerLiveTests", dependencies: ["RunnerCore", "RunnerLive"]),
   ]
 )

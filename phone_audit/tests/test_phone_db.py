@@ -326,6 +326,36 @@ class RowsOfTest(unittest.TestCase):
             rows = pd.read_rows(path)
         self.assertEqual([(r.album, r.artist) for r in rows.rows], [("", "")])
 
+    def test_read_rows_sets_untrusted_database_pragmas_before_querying(self) -> None:
+        seen: list[str] = []
+        real_connect = sqlite3.connect
+
+        class _RecordingConnection(sqlite3.Connection):
+            def execute(
+                self, sql: str, *args: object, **kwargs: object
+            ) -> sqlite3.Cursor:
+                seen.append(sql)
+                return super().execute(sql, *args, **kwargs)  # type: ignore[arg-type]
+
+        def factory(database: str, *, uri: bool = False) -> sqlite3.Connection:
+            return real_connect(database, uri=uri, factory=_RecordingConnection)
+
+        with (
+            TemporaryDirectory() as scratch,
+            mock.patch.object(pd.sqlite3, "connect", side_effect=factory),
+        ):
+            path = Path(scratch) / "db"
+            path.write_bytes(_db(pf.Row(1, pf.base("F00"), "A", 5)))
+            pd.read_rows(path)
+        self.assertEqual(
+            seen[:3],
+            [
+                "PRAGMA trusted_schema = OFF",
+                "PRAGMA query_only = ON",
+                "PRAGMA integrity_check",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

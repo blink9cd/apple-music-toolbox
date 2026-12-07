@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _scrob_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
+import app_icon  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 import scrob_bundle  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 import scrob_layout  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 
@@ -32,6 +33,9 @@ _PROMPT = (
 )
 #: The Info.plist bytes the shipped layout builds, checked in so any change is seen.
 _GOLDEN_PLIST = Path(__file__).resolve().parent / "golden" / "info_plist.xml"
+
+#: The bundle folder's name.
+_APP = "Listensmith Scrobbler.app"
 
 
 class BundleCase(unittest.TestCase):
@@ -72,6 +76,7 @@ class BuildTest(BundleCase):
         self.assertEqual(
             plistlib.loads(plist.read_bytes()),
             {
+                "CFBundleIconFile": "AppIcon",
                 "CFBundleIdentifier": layout.bundle_id,
                 "CFBundleName": "Listensmith Scrobbler",
                 "CFBundleDisplayName": "Listensmith Scrobbler",
@@ -151,6 +156,9 @@ class SignTest(BundleCase):
         self.assertEqual(self.kit.log, ["build", "sign", "verify"])
         sign, verify = self.kit.tools.calls[-2:]
         bundle = str(self.out_dir / "Listensmith Scrobbler.app")
+        entitlements = str(
+            self.kit.host.script.parent / scrob_bundle.ENTITLEMENTS_FILENAME
+        )
         self.assertEqual(
             sign,
             [
@@ -159,6 +167,10 @@ class SignTest(BundleCase):
                 "--sign",
                 fx.FAKE_IDENTITY,
                 "--timestamp=none",
+                "--options",
+                "runtime",
+                "--entitlements",
+                entitlements,
                 bundle,
             ],
         )
@@ -168,6 +180,11 @@ class SignTest(BundleCase):
         self.assertIn("signed and verified with Apple…", self.kit.out.getvalue())
         self.assert_identity_hidden()
 
+    def test_the_committed_entitlements_allow_apple_events(self) -> None:
+        path = Path(__file__).resolve().parents[1] / scrob_bundle.ENTITLEMENTS_FILENAME
+        parsed = plistlib.loads(path.read_bytes())
+        self.assertEqual(parsed, {"com.apple.security.automation.apple-events": True})
+
     def test_no_signing_setting_is_refused_with_how_to_set_it(self) -> None:
         with self.assertRaises(scrob_bundle.Refused) as caught:
             self.build(sign=True)
@@ -175,6 +192,56 @@ class SignTest(BundleCase):
         self.assertIn('identity = "<codesign identity>"', message)
         self.assertIn("~/.config/swift_gate/signing.toml", message)
         self.assertNotIn("build", self.kit.log)
+
+
+class IconTest(BundleCase):
+    """The bundle carries the app icon, built from the committed drawings."""
+
+    def test_the_bundle_carries_the_app_icon(self) -> None:
+        self.build()
+        bundle = self.out_dir / _APP
+        plist = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        self.assertEqual(app_icon.ICON_FILE_KEY, plist["CFBundleIconFile"])
+        icns = bundle / "Contents" / "Resources" / app_icon.ICNS_NAME
+        self.assertTrue(icns.is_file())
+
+    def test_the_icon_is_built_from_the_committed_drawings(self) -> None:
+        self.build()
+        renders = [
+            argv
+            for argv in self.kit.icon_tools.calls
+            if Path(argv[0]).name == "inkscape"
+        ]
+        self.assertEqual(
+            ["app-icon.svg", "app-icon-small.svg"],
+            [Path(argv[1]).name for argv in renders],
+        )
+        for argv in renders:
+            self.assertEqual(scrob_bundle.ICON_DIR, Path(argv[1]).parent)
+
+    def test_the_icon_is_built_in_the_private_scratch_folder_not_the_output(
+        self,
+    ) -> None:
+        self.build()
+        scratch = scrob_bundle.scratch_path(self.kit.host, self.kit.layout)
+        (pack,) = [
+            argv
+            for argv in self.kit.icon_tools.calls
+            if Path(argv[0]).name == "iconutil"
+        ]
+        self.assertEqual(str(scratch / app_icon.ICNS_NAME), pack[-1])
+        self.assertEqual([_APP], [p.name for p in self.out_dir.iterdir()])
+
+    def test_a_failed_icon_tool_fails_the_build_naming_it_and_leaves_no_app(
+        self,
+    ) -> None:
+        for tool in ("inkscape", "sips", "iconutil"):
+            with self.subTest(tool=tool):
+                self.kit.icon_tools.fail(tool)
+                with self.assertRaises(scrob_bundle.BuildFailed) as caught:
+                    self.build()
+                self.assertIn(tool, str(caught.exception))
+                self.assertEqual([], list(self.out_dir.iterdir()))
 
 
 if __name__ == "__main__":

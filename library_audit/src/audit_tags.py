@@ -14,6 +14,8 @@ MP4 atoms (``aART``, ``\xa9ART``, ``\xa9alb``, and ``trkn`` and ``disk``, each a
 ``cpil`` (a true value): a flagged file groups under one fixed artist key, as Music.app
 files a compilation, whatever artist each track names. No collected suffix carries
 Vorbis comments: Music.app imports no FLAC. That half is pure, so every spelling is tested without a real audio file.
+`read_file_tags` is the other half: mutagen's two openers over one file, never raising,
+and it is the fuzz target, its property feeding real mutagen arbitrary bytes.
 """
 
 from __future__ import annotations
@@ -85,6 +87,21 @@ class TagMapping(Protocol):
         """The value under *key*, or None."""
         ...
 
+
+class TaggedAudio(Protocol):
+    """What the reading needs of mutagen's audio object: its tags, None when it has none."""
+
+    @property
+    def tags(self) -> TagMapping | None:
+        """The file's tag object, or None."""
+        ...
+
+
+#: mutagen's format detection (``mutagen.File``): the audio object, or None when no
+#: format claims the file.
+OpenAudio = Callable[[Path], TaggedAudio | None]
+#: mutagen's bare ID3 reader (``mutagen.id3.ID3``): the file's ID3 tag.
+OpenId3 = Callable[[Path], TagMapping]
 
 #: The tag reader: a file's tags, or None when they cannot be read at all (no tag
 #: object, or a file mutagen cannot open or parse). A reader catches its own errors:
@@ -170,6 +187,31 @@ def file_tags_from(tags: TagMapping | None) -> FileTags | None:
     )
 
 
+# fuzz-target
+def read_file_tags(
+    path: Path, open_audio: OpenAudio, open_id3: OpenId3
+) -> FileTags | None:
+    """What *path*'s tags say, read through mutagen's two openers; None when unreadable.
+
+    An MP3 is read as a bare ID3 tag through *open_id3*; any other file through
+    *open_audio*'s format detection. None for a file neither can open or parse, and
+    for one holding no tag object.
+    """
+    # Catching Exception, deliberately and only around mutagen's own calls: it is a
+    # third-party parser fed untrusted bytes, and beyond its own errors it has let
+    # struct.error, KeyError and IndexError escape on crafted frames. One file listed
+    # under unreadable tags is better than a crashed run.
+    try:
+        if path.suffix.lower() == _ID3_SUFFIX:
+            tags: TagMapping | None = open_id3(path)
+        else:
+            audio = open_audio(path)
+            tags = None if audio is None else audio.tags
+    except Exception:
+        return None
+    return file_tags_from(tags)
+
+
 def load_tag_reader() -> TagReader | None:
     """Return mutagen's tag reader when mutagen imports, else None.
 
@@ -185,18 +227,8 @@ def load_tag_reader() -> TagReader | None:
 
     def read_tags(path: Path) -> FileTags | None:
         """What *path*'s tags say, or None."""
-        # Catching Exception, deliberately and only around mutagen's own calls: it is a
-        # third-party parser fed untrusted bytes, and beyond its own errors it has let
-        # struct.error, KeyError and IndexError escape on crafted frames. One file listed
-        # under unreadable tags is better than a crashed run.
-        try:
-            if path.suffix.lower() == _ID3_SUFFIX:
-                tags: TagMapping | None = ID3(path)
-            else:
-                audio = mutagen.File(path)
-                tags = None if audio is None else audio.tags
-        except Exception:
-            return None
-        return file_tags_from(tags)
+        # mutagen.File is looked up on each call, as it always was, so a test that
+        # patches it after the reader is made still reaches the patch.
+        return read_file_tags(path, mutagen.File, ID3)
 
     return read_tags

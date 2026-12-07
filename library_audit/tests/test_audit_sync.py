@@ -18,12 +18,16 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(_HERE), str(_HERE.parent / "src")]
+sys.path[:0] = [str(_HERE), str(_HERE.parent), str(_HERE.parent / "src")]
 
+# library_audit's own bootstrap puts the shared bounded_run library on sys.path, so the
+# watchdog's real exceptions are what the decode is shown handling.
+import library_audit  # noqa: E402, F401 - import follows the sys.path bootstrap above
 import audit_fixtures as af  # noqa: E402 - import follows the sys.path bootstrap above
 import audit_rows as ar  # noqa: E402 - import follows the sys.path bootstrap above
 import audit_sync as asy  # noqa: E402 - import follows the sys.path bootstrap above
 import audit_walk as aw  # noqa: E402 - import follows the sys.path bootstrap above
+import bounded_run  # noqa: E402 - import follows the sys.path bootstrap above
 
 _LIB = Path("/invented/library")
 
@@ -333,6 +337,40 @@ class DecodeTest(unittest.TestCase):
         result = self.decode(_Decoder(_always(late)))
         assert result.decoded is not None
         self.assertIn("did not finish within", result.decoded.failed[0].reason)
+
+    def test_a_decode_past_its_memory_bound_is_a_finding(self) -> None:
+        breach = bounded_run.MemoryLimitExceeded(
+            ["decoder"], asy.DECODE_MEMORY_LIMIT, 1 << 40
+        )
+        result = self.decode(_Decoder(_always(breach)))
+        assert result.decoded is not None
+        self.assertEqual(
+            result.decoded.failed,
+            (asy.DecodeFailure(self.local.path, "used more than 512 MiB of memory"),),
+        )
+
+    def test_a_decode_whose_memory_could_not_be_watched_ends_the_check(self) -> None:
+        # The watchdog could not read the tree: nothing is known of the file, so it is
+        # never listed as damaged; the run refuses, as when afconvert cannot start.
+        lost = bounded_run.MemoryWatchFailed(["decoder"], asy.DECODE_MEMORY_LIMIT)
+        decoder = _Decoder(_always(lost))
+        with self.assertRaises(asy.DecodeUnavailable) as raised:
+            self.decode(decoder)
+        self.assertEqual(
+            raised.exception.reason,
+            "cannot watch /usr/bin/afconvert's memory: its process tree "
+            "could not be read",
+        )
+        self.assertFalse(decoder.outputs[0].parent.exists())
+
+    def test_the_argv_builder_is_the_one_the_decode_uses(self) -> None:
+        decoder = _Decoder()
+        self.decode(decoder)
+        argv, _ = decoder.calls[0]
+        self.assertEqual(
+            asy.decode_argv(self.local.path, Path(argv[-1])),
+            argv,
+        )
 
     def test_an_afconvert_that_cannot_start_ends_the_check(self) -> None:
         with self.assertRaises(asy.DecodeUnavailable) as raised:

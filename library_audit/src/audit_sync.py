@@ -34,6 +34,13 @@ _DECODE_FORMAT = ("-f", "WAVE", "-d", "LEI16")
 #: under 5 s, so a 2-minute bound leaves room for an hour-long file on a slow disk while
 #: still ending a decoder that hangs on a damaged file.
 DECODE_TIMEOUT_S = 120.0
+#: One file's memory bound, over the decoder's whole process tree. Measured here,
+#: ``afconvert`` streams: an hour-long 320 kbps MP3, and the same hour as AAC, each
+#: decoded to WAVE at under 10 MiB resident. 512 MiB is fifty times that, so only a
+#: decoder running away on a damaged file reaches it, and is killed for it.
+DECODE_MEMORY_LIMIT = 512 << 20
+#: The memory bound in the unit a finding names it in.
+_MIB = 1 << 20
 #: One progress line per this many files decoded: a full library takes hours.
 PROGRESS_EVERY = 500
 #: Why a file the access check refuses is listed.
@@ -43,14 +50,22 @@ _WAVE_SUFFIX = ".wav"
 
 #: ``os.access``'s shape: a path and a mode, answering whether it is allowed.
 AccessFn = Callable[[str, int], bool]
-#: Runs one decode: ``(argv, timeout_seconds) -> completed process``.
+#: Runs one decode: ``(argv, timeout_seconds) -> completed process``. It raises
+#: ``subprocess.TimeoutExpired`` past the timeout, and another ``SubprocessError`` when
+#: it kills the decode for its memory (`DECODE_MEMORY_LIMIT`), or because that memory
+#: could not be watched.
 DecodeRunner = Callable[[list[str], float], "subprocess.CompletedProcess[str]"]
 #: Takes one line of progress.
 ProgressFn = Callable[[str], None]
 
 
 class DecodeUnavailable(Exception):
-    """``afconvert`` could not be started at all; ``reason`` says why."""
+    """The decode cannot run at all; ``reason`` says why, in one line.
+
+    Either ``afconvert`` could not be started, or the watchdog could not read its
+    process tree to hold the memory bound. Neither says anything about the file being
+    decoded.
+    """
 
     def __init__(self, reason: str) -> None:
         """Keep *reason*, one line fit for the caller's refusal."""
@@ -143,16 +158,39 @@ def _one_line(result: subprocess.CompletedProcess[str]) -> str:
     return f"afconvert exited {result.returncode}"
 
 
+def decode_argv(path: Path, out: Path) -> list[str]:
+    """The ``afconvert`` call that decodes *path* in full into the WAVE file *out*."""
+    return [AFCONVERT, *_DECODE_FORMAT, str(path), str(out)]
+
+
+def _killed(error: subprocess.SubprocessError) -> str:
+    """Why the runner's memory watchdog killed a decode; refuse when it saw nothing.
+
+    ``bounded_run`` raises ``MemoryLimitExceeded`` past the bound, carrying the ``peak``
+    it saw: the file drove the decoder there, so that is a finding naming the bound.
+    Any other ``SubprocessError`` (``MemoryWatchFailed``: the watchdog could not read the
+    process tree) says nothing about the file, so it raises `DecodeUnavailable` rather
+    than list a healthy file as damaged. The two are told apart by that attribute, so
+    this module needs no import of the runner.
+    """
+    if getattr(error, "peak", None) is not None:
+        return f"used more than {DECODE_MEMORY_LIMIT // _MIB} MiB of memory"
+    raise DecodeUnavailable(
+        f"cannot watch {AFCONVERT}'s memory: its process tree could not be read"
+    ) from None
+
+
 def _decode_one(path: Path, out: Path, run: DecodeRunner) -> str | None:
     """Decode *path* into *out*; None when it decoded, else why it did not.
 
     *out* is deleted whatever happened, so no decoded copy outlives its own check.
     """
-    argv = [AFCONVERT, *_DECODE_FORMAT, str(path), str(out)]
     try:
-        result = run(argv, DECODE_TIMEOUT_S)
+        result = run(decode_argv(path, out), DECODE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return f"did not finish within {DECODE_TIMEOUT_S:g} s"
+    except subprocess.SubprocessError as error:
+        return _killed(error)
     except OSError as error:
         raise DecodeUnavailable(
             f"cannot run {AFCONVERT}: {error.strerror or error}"
@@ -169,7 +207,7 @@ def decode_files(
 
     The folder is made readable by this user only and removed at the end; each decoded
     copy is deleted as soon as its decode ends. Raises `DecodeUnavailable` when
-    ``afconvert`` cannot be started.
+    ``afconvert`` cannot be started, or its memory cannot be watched.
     """
     failed: list[DecodeFailure] = []
     with tempfile.TemporaryDirectory(prefix="library_audit-decode-") as scratch:

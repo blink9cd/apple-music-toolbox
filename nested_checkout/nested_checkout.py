@@ -5,16 +5,16 @@ Why this exists
 ---------------
 Some tools keep linked worktrees inside the checkout they belong to; one such layout is
 the example throughout this module, where a session tool keeps them all in one folder.
-Session worktrees live INSIDE the primary checkout (``.claude/worktrees/<name>/``), each
-a full copy of the tree. A walker rooted at the primary checkout that descends into one
-gates, counts, lints or (for a cleaner) deletes another session's files as if they were
-its own. Most walkers were safe only by accident: ``.gitignore`` lists that one location
-and git happened to answer, or the walker pruned every dot-directory. A name list or an
-ignore rule is a proxy; the authoritative signal is the entry git itself uses to find a
-checkout's top, a ``.git`` directory (a clone) or a ``.git`` FILE (a linked worktree or
-a submodule). Keying on it holds wherever the checkout sits and whether or not git can
-be asked: state is read from its authoritative source, not a cached or side-channel
-proxy.
+In that layout, session worktrees live inside the primary checkout
+(``.claude/worktrees/<name>/``), each a full copy of the tree. A walker rooted at the
+primary checkout that descends into one gates, counts, lints or (for a cleaner) deletes
+another session's files as if they were its own. Most walkers were safe only by
+accident: ``.gitignore`` lists that one location and git happened to answer, or the
+walker pruned every dot-directory. A name list or an ignore rule is a proxy; the
+authoritative signal is the entry git itself uses to find a checkout's top, a ``.git``
+directory (a clone) or a ``.git`` FILE (a linked worktree or a submodule). Keying on it
+holds wherever the checkout sits and whether or not git can be asked: state is read from its authoritative source, not a cached or
+side-channel proxy.
 
 The root exemption
 ------------------

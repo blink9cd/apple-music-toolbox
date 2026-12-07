@@ -192,6 +192,10 @@ def read_rows(path: Path) -> PhoneRows:
     uri = f"{path.as_uri()}?mode=ro"
     try:
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
+            # Defense in depth for an externally sourced SQLite database: disable
+            # trusted_schema and enforce query_only before running any query.
+            connection.execute("PRAGMA trusted_schema = OFF")
+            connection.execute("PRAGMA query_only = ON")
             problem = integrity_problem(
                 connection.execute("PRAGMA integrity_check").fetchall()
             )

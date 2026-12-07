@@ -13,7 +13,7 @@ uninstall), `run_grant` (install's check that macOS lets the app control Music),
 `run_status` (status and locate), `run_signer` (the signer install records and status
 and locate demand), `run_allowlist` (the scripts the app may start) and `run_layout`
 (the names and paths). The generic build, sign and install steps they call
-are signed_app's, beside this tool's folder. A refusal starts with ``ERROR:`` and exits
+are signed_app's, a shared library. A refusal starts with ``ERROR:`` and exits
 2; a build, sign or launchd step that fails, or any other ``OSError``, starts with
 ``ERROR:`` and exits 1, never a traceback. Each is one line, with one exception: a
 codesign step that fails prints ``ERROR: codesign sign failed (exit N):`` (or ``codesign
@@ -22,8 +22,8 @@ identity redacted.
 
 Importing this module puts the private modules, under ``src/``, on ``sys.path``, then
 the shared libraries, each at one fixed place directly under the project root, beside
-this tool's folder. signed_app, this project's own library of the generic build, sign
-and install steps, is one of them.
+this tool's folder. signed_app, the shared library of the generic build, sign, and
+install steps, is one of them.
 
 Entry point assumptions: run as a script, or imported for `main`.
 """
@@ -105,8 +105,11 @@ Handler = Callable[[argparse.Namespace, HostSource], int]
 
 
 def real_host() -> app_host.Host:  # pragma: no cover - the real host seam
-    """This process's host, with this file as the entry script."""
-    return app_host.real_host(Path(__file__).resolve())
+    """This process's host, with this file as the entry script.
+
+    It names no fstab: nothing the runner installs depends on one.
+    """
+    return app_host.real_host(Path(__file__).resolve(), fstab=None)
 
 
 def run_build(args: argparse.Namespace, host: HostSource) -> int:

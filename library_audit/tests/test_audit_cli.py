@@ -391,6 +391,17 @@ class RealWiringTest(unittest.TestCase):
         self.assertIs(wiring.access, os.access)
         self.assertIs(wiring.decode, la.real_decode_run)
 
+    def test_a_real_decode_runs_bounded_in_time_and_memory(self) -> None:
+        done = af.completed()
+        with mock.patch.object(la.bounded_run, "run_bounded", return_value=done) as run:
+            got = la.real_decode_run(["decoder", "x"], 7.0)
+        self.assertIs(got, done)
+        run.assert_called_once_with(
+            ["decoder", "x"],
+            timeout=7.0,
+            memory_limit=la.audit_sync.DECODE_MEMORY_LIMIT,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

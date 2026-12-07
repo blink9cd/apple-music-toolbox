@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apple-music-toolbox"
-version = "0.4.0"
+version = "0.5.0"
 description = "Tools for Apple Music on macOS: what was added most recently, an album's favorites, making Music.app reread changed tags, auditing a library folder and a synced iPhone for missing files, a scrobbler that records what Music.app plays, and a play-count baseline of the whole library"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -140,6 +140,8 @@ mypy_path = [
   # install steps both apps' modules call.
   "$MYPY_CONFIG_FILE_DIR/signed_app",
   "$MYPY_CONFIG_FILE_DIR/signed_app/src",
+  # inkscape_locate, which signed_app's app_icon imports to find Inkscape.
+  "$MYPY_CONFIG_FILE_DIR/inkscape_locate",
   # signed_app's tests/, whose shared fakes (_app_fixtures) the scrobbler's and the
   # runner's own fixtures import through a runtime sys.path insert; a run over either
   # tool's folder alone never type-checks that folder in its batch.
@@ -152,6 +154,7 @@ mypy_path = [
   # launchd_agent, which installs the scrobbler's launch agent, and the libraries it
   # puts on sys.path; os_schedule_gen puts its own src/ there too.
   "$MYPY_CONFIG_FILE_DIR/launchd_agent",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
   "$MYPY_CONFIG_FILE_DIR/atomic_write",
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen",
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",

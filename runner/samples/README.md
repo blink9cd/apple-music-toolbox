@@ -20,7 +20,7 @@ Swift toolchain, and compiles into a private scratch folder inside the runner's 
 folder (`data_dir` in `../layout.json`, under the home folder), never into the checkout:
 
 ```sh
-out="$(mktemp -d)"
+out="$(mktemp -d "${TMPDIR:-/tmp}/runner.XXXXXX")"
 python="$(python3 -c 'import sys; print(sys.executable)')"
 "$python" ../runner.py build --out "$out"
 root="$(git rev-parse --show-toplevel)"

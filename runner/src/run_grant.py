@@ -81,6 +81,8 @@ def grant_plist(
             ],
             "RunAtLoad": True,
             "StandardErrorPath": str(paths.grant_err_log),
+            # Login Items lists the agent under the runner app's row.
+            **launchd_agent.associated_entry((layout.bundle_id,)),
         }
     )
 

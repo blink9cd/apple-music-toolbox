@@ -13,7 +13,7 @@ func goodList() -> Allowlist? {
 @Test func supervisorSpawnsChildAndReturnsItsCode() throws {
   let fake = FakeSpawner(waitStatus: 3 << 8)
   let code = Supervisor.run(
-    arguments: ["--python", "/v/p", "--script", "/r/a.py", "--", "x"],
+    Launch(arguments: ["--python", "/v/p", "--script", "/r/a.py", "--", "x"]),
     allowlist: { Allowlist(python: "/v/p", scripts: ["/r/a.py"]) },
     selfCheck: { true }, spawner: fake, report: { _ in })
   #expect(code == 3)
@@ -24,7 +24,7 @@ func goodList() -> Allowlist? {
   let fake = FakeSpawner(waitStatus: 0)
   let log = ReportLog()
   let code = Supervisor.run(
-    arguments: goodCall, allowlist: goodList, selfCheck: { true }, spawner: fake,
+    Launch(arguments: goodCall), allowlist: goodList, selfCheck: { true }, spawner: fake,
     report: log.add)
   #expect(code == 0)
   #expect(fake.waited == [FakeSpawner.pid])
@@ -34,7 +34,7 @@ func goodList() -> Allowlist? {
 @Test func aSignalDeathIsReturnedAs128PlusTheSignal() {
   let fake = FakeSpawner(waitStatus: 15)
   let code = Supervisor.run(
-    arguments: goodCall, allowlist: goodList, selfCheck: { true }, spawner: fake,
+    Launch(arguments: goodCall), allowlist: goodList, selfCheck: { true }, spawner: fake,
     report: { _ in })
   #expect(code == 143)
 }
@@ -44,7 +44,7 @@ func goodList() -> Allowlist? {
   let log = ReportLog()
   var checked = false
   let code = Supervisor.run(
-    arguments: ["--python", "/v/p"], allowlist: goodList,
+    Launch(arguments: ["--python", "/v/p"]), allowlist: goodList,
     selfCheck: {
       checked = true
       return true
@@ -60,7 +60,7 @@ func goodList() -> Allowlist? {
   let log = ReportLog()
   var read = false
   let code = Supervisor.run(
-    arguments: goodCall,
+    Launch(arguments: goodCall),
     allowlist: {
       read = true
       return goodList()
@@ -75,7 +75,7 @@ func goodList() -> Allowlist? {
   let fake = FakeSpawner(waitStatus: 0)
   let log = ReportLog()
   let code = Supervisor.run(
-    arguments: goodCall, allowlist: { nil }, selfCheck: { true }, spawner: fake,
+    Launch(arguments: goodCall), allowlist: { nil }, selfCheck: { true }, spawner: fake,
     report: log.add)
   #expect(code == 2)
   #expect(fake.spawned.isEmpty)
@@ -86,7 +86,7 @@ func goodList() -> Allowlist? {
   let fake = FakeSpawner(waitStatus: 0)
   let log = ReportLog()
   let code = Supervisor.run(
-    arguments: ["--python", "/v/p", "--script", "/r/b.py", "--"], allowlist: goodList,
+    Launch(arguments: ["--python", "/v/p", "--script", "/r/b.py", "--"]), allowlist: goodList,
     selfCheck: { true }, spawner: fake, report: log.add)
   #expect(code == 2)
   #expect(fake.spawned.isEmpty)
@@ -97,7 +97,7 @@ func goodList() -> Allowlist? {
   let fake = FakeSpawner(waitStatus: 0)
   let log = ReportLog()
   let code = Supervisor.run(
-    arguments: ["--python", "/v/q", "--script", "/r/a.py", "--"], allowlist: goodList,
+    Launch(arguments: ["--python", "/v/q", "--script", "/r/a.py", "--"]), allowlist: goodList,
     selfCheck: { true }, spawner: fake, report: log.add)
   #expect(code == 2)
   #expect(fake.spawned.isEmpty)
@@ -109,11 +109,24 @@ func goodList() -> Allowlist? {
   let fake = FakeSpawner(waitStatus: 0, failure: .spawnFailed(2))
   let log = ReportLog()
   let code = Supervisor.run(
-    arguments: goodCall, allowlist: goodList, selfCheck: { true }, spawner: fake,
+    Launch(arguments: goodCall), allowlist: goodList, selfCheck: { true }, spawner: fake,
     report: log.add)
   #expect(code == 1)
   #expect(fake.waited.isEmpty)
   #expect(log.lines == ["ERROR: could not start the child: No such file or directory (errno 2)"])
+}
+
+@Test func theChildGetsTheScrubbedEnvironment() {
+  let fake = FakeSpawner(waitStatus: 0)
+  let code = Supervisor.run(
+    Launch(
+      arguments: goodCall,
+      environment: bytes([
+        "HOME=/h", "PYTHONPATH=/x", "DYLD_INSERT_LIBRARIES=/x.dylib", "PATH=/p",
+      ])),
+    allowlist: goodList, selfCheck: { true }, spawner: fake, report: { _ in })
+  #expect(code == 0)
+  #expect(fake.environments == [bytes(["HOME=/h", "PATH=/p"])])
 }
 
 @Test func eachRefusalExitsTwoAndOnlyASpawnFailureExitsOne() {

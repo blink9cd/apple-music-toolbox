@@ -12,6 +12,8 @@ final class FakeSpawner: Spawner {
   let failure: RunnerError?
   /// Each argv `spawn` was given, in order.
   private(set) var spawned: [[String]] = []
+  /// Each environment `spawn` was given, in order.
+  private(set) var environments: [[[UInt8]]] = []
   /// Each pid `wait` was given, in order.
   private(set) var waited: [Int32] = []
 
@@ -20,8 +22,9 @@ final class FakeSpawner: Spawner {
     self.failure = failure
   }
 
-  func spawn(_ argv: [String]) throws(RunnerError) -> Int32 {
+  func spawn(_ argv: [String], environment: [[UInt8]]) throws(RunnerError) -> Int32 {
     spawned.append(argv)
+    environments.append(environment)
     if let failure { throw failure }
     return Self.pid
   }

@@ -86,7 +86,16 @@ def parse_export(  # fuzz-target
         scope = _Scope(package.resolve() / "Sources", tuple(excludes))
         parsed = (_function(entry, scope) for entry in functions)
         return tuple(function for function in parsed if function.regions)
-    except (ValueError, KeyError, IndexError, TypeError, OverflowError) as exc:
+    # RuntimeError covers RecursionError (JSON nested too deep for the parser) and the
+    # symlink loop Path.resolve raises before Python 3.13: both are an unreadable export.
+    except (
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        OverflowError,
+        RuntimeError,
+    ) as exc:
         raise ParseError(f"coverage export has an unexpected shape: {exc!r}") from exc
 
 
@@ -125,6 +134,10 @@ def _region(raw: object, files: Sequence[Path]) -> Region | None:
     line, col, end_line, end_col, count, file_id, _expanded, kind = (
         int(value) for value in raw
     )
+    # A negative index would pick a file from the end of the list, so a malformed export
+    # would be measured against the wrong file rather than refused.
+    if file_id < 0:
+        raise TypeError(f"a region's file id is negative: {raw!r}")
     if kind != _CODE_REGION:
         return None
     return Region(files[file_id], line, col, end_line, end_col, count)
@@ -155,4 +168,4 @@ def measure(
 def _render(key: RegionKey, package: Path) -> str:
     """``file:line:col``, the file relative to *package*."""
     file, line, col = key[0], key[1], key[2]
-    return f"{os.path.relpath(file, package.resolve())}:{line}:{col}"
+    return f"{Path(os.path.relpath(file, package.resolve())).as_posix()}:{line}:{col}"

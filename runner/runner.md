@@ -43,7 +43,8 @@ arguments as a child, waits, and exits with the child's status.
   hand the responsibility back to the interpreter.
 - **Both paths must be absolute**, each option is given once, and `--` is required, so
   one of the script's arguments can never be read as one of the runner's.
-- **The child inherits the runner's environment** and its standard streams.
+- **The child gets an allowlisted environment**, never the runner's whole one (see
+  *The child's environment*), and the runner's standard streams.
 - **SIGTERM, SIGINT and SIGHUP are forwarded to the child**, so the signal launchd sends
   to end a job reaches the Python process doing the work. One that arrives before the
   child exists is held and delivered once it does.
@@ -127,14 +128,90 @@ with the interpreter running the build (unresolved: a virtual environment's `pyt
 a link, and the job passes the link's own path), and writes both into the bundle's
 Info.plist under `AMTRunnerAllowlist`. The signature then covers the list.
 
-macOS does not check a bundle's Info.plist again when it launches the executable, so an
-edited list would not stop the app by itself. The app therefore checks its own bundle's
-signature every time it starts, before it reads the list, and refuses to run when the
-check fails. It matches each path as an exact string, with nothing normalized, and
+What macOS does with an edited list is not something to rely on. Measured on
+2026-11-18, on one machine and one macOS release, by running a scratch copy's executable
+directly: a freshly copied signed bundle whose list was edited before its first launch
+was killed at that launch (SIGKILL, exit `137`), with or without the hardened runtime,
+while a copy launched once before the edit started again and was stopped only by the
+app's own check (exit `2`). Whether macOS acts in other cases was not measured. The app
+therefore checks its own bundle's signature every time it starts, before it reads the
+list, and refuses to run when the check fails. It matches each path as an exact string, with nothing normalized, and
 `locate` reads the installed list the same way.
 
 To let the app start another script: add its path to `allowlist.json`, run `install`
 again with the interpreter that job will use, then install the job.
+
+## The child's environment
+
+Whoever starts the app chooses the environment it starts with: launchd's, as a job's
+agent sets it, or anything a process running as the same user passes when it starts the
+app itself. Some variables choose code: `PYTHONPATH` puts a folder ahead of the
+interpreter's own, so a planted `sitecustomize.py` there runs before the allowlisted
+script, and `PYTHONSTARTUP` runs a file in any interactive interpreter a job starts. So
+the app hands its child only the variables below, each kept for a reason, and drops
+every other one.
+
+| Variable | Why the child keeps it |
+| --- | --- |
+| `HOME` | Every tool's configuration and state lives under it, and `$HOME/` paths in a job's settings expand against it |
+| `PATH` | A job finds git, node and npm by name; a job's installer bakes its `PATH` into the agent |
+| `USER`, `LOGNAME` | Who the job runs as, which Python's `getpass` reads before it asks the account database; git and ssh ask the account database (`getpwuid`) and read neither |
+| `TMPDIR` | The user's private temporary folder, where one is set; without it, temporary files go to the shared `/tmp` |
+| `LANG` and every `LC_` variable | How tools encode and sort text; a job's agent sets none, so they matter to a run started by hand |
+| `SSH_AUTH_SOCK` | git signs a job's own commits with an SSH key, which an SSH agent may hold; `launchctl print` lists it in a job's inherited environment |
+| `__CF_USER_TEXT_ENCODING` | The text encoding Core Foundation, and so `osascript`, reads, where one is set |
+
+A second list is checked first and wins, so no later widening of the allowlist can pass
+what it names:
+
+- every variable starting with `PYTHON`: `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME`,
+  `PYTHONINSPECT` and the rest;
+- every variable starting with `DYLD_`, which loads or redirects libraries in the child;
+- `__PYVENV_LAUNCHER__`, which a macOS framework Python reads to choose its own path,
+  and with it the virtual environment whose packages it imports.
+
+Names match exactly, case included, and an entry with no name, or with a name that is
+not ASCII, is dropped. Only the name is read: a kept entry reaches the child byte for
+byte, so a value that is not UTF-8 arrives unchanged. The lists are `ChildEnvironment`
+in `app/Sources/RunnerCore/ChildEnvironment.swift`.
+
+A job's own variables, set in its agent, are dropped too unless the allowlist names
+them. A scheduled job here sets only `PATH`. To give a job another one, add its name to
+the allowlist, with its reason in the table above, and run `install` again.
+
+## The hardened runtime
+
+The app is signed with the hardened runtime (`codesign --options runtime`). That
+guarantees two things for the process macOS charges a job's Apple events to: the loader
+ignores every `DYLD_` variable in it, and library validation is on, so it loads only
+libraries Apple or the app's own team signed. It applies to the app alone: the
+interpreter it starts is a separate program, signed or not by whoever built it, which is
+why the child's environment is scrubbed as well. The runtime does not stop `PYTHONPATH`:
+measured on 2026-11-18, a build signed with the hardened runtime but still passing its
+whole environment ran a planted `sitecustomize.py`.
+
+The app's entitlements are `entitlements.plist`, beside `runner.py`, signed in with it.
+It holds one, `com.apple.security.automation.apple-events`, the entitlement a hardened
+app needs to send Apple events. The app sends none itself: `osascript`, a grandchild,
+sends them, and macOS charges them to the app. Whether macOS asks the responsible app
+for the entitlement, or only the sender, is not measured, because measuring it raises
+the Automation prompt; the entitlement is signed in so that either way the app may ask.
+The entitlement allows the question only: the permission is still the person's answer.
+
+Measured on 2026-11-18, with `build --sign` into a scratch folder and the built
+executable run directly, which raises no prompt:
+
+- The signature carries the runtime flag, verifies with `codesign --verify --strict`,
+  and has the same designated requirement as a build signed without the runtime, so an
+  installed app's recorded signer accepts it.
+- It starts the virtual environment's interpreter on the grant probe and on the
+  scheduled job's script (each with `--help`), with no entitlement beyond the one
+  above, from a full environment and from one holding only `HOME`, `USER`, `LOGNAME`,
+  `TMPDIR` and the scheduled job's `PATH`.
+- `DYLD_PRINT_LIBRARIES` prints nothing from it, where an unhardened build prints every
+  library it loads.
+- A `sitecustomize.py` planted through `PYTHONPATH`, which runs in the child of a build
+  that passes its whole environment, runs nothing in its child.
 
 ## What the allowlist and the checks do not cover
 
@@ -158,14 +235,12 @@ again with the interpreter that job will use, then install the job.
   swapped bundle carries a swapped executable, which controls its own check, so a signer
   check inside the bundle would prove nothing; the guard belongs outside it, in
   `status` and `locate`.
-- **Whoever starts the app chooses its environment, and so the code that runs.** The
-  app hands the child its own environment unchanged, and that environment is whatever
-  the app was started with: launchd's, as the job's agent sets it, or anything a process
-  running as the same user passes when it starts the app itself. `PYTHONPATH` or
-  `PYTHONSTARTUP` there point the interpreter at other code than the allowlisted script.
-  The app is also signed without the hardened runtime, so `DYLD_INSERT_LIBRARIES` and its
-  kin load a library into the app itself. The allowlist names the interpreter and the
-  script that start, not what they then load.
+- **The variables the child keeps still choose some code.** Whoever starts the app
+  still sets `HOME` and `PATH` (see *The child's environment*): a `PATH` folder ahead of
+  the system's decides which `git` a job runs, and the git configuration under `HOME`
+  can name programs git starts. The environment list drops what points the interpreter
+  or the loader at other code, not everything a job then reads. The allowlist names the
+  interpreter and the script that start, not what they then load.
 - **The script's arguments are not checked.** Everything after `--` is handed to the
   script as it came. The allowlist names which script runs, not what it is asked to do.
 - **The build's scratch folder outlives the build.** `build` and `install` compile in
@@ -188,7 +263,8 @@ To find an identity, or make one, see *Getting a signing identity* in the
 The file must live outside every checkout, even while absent, because a file created
 inside one is one `git add` from a commit; such a setting is refused, and so is an absent
 one, with how to write it. Signing is
-`codesign --force --sign <identity> --timestamp=none` on the bundle, then
+`codesign --force --sign <identity> --timestamp=none --options runtime --entitlements <entitlements.plist>`
+on the bundle (see *The hardened runtime*), then
 `codesign --verify --strict --verbose=2`. The identity is never printed in full: only its
 first word and an ellipsis, and every line of codesign's output passes through
 swift_gate's redaction, which scrubs certificate names and team IDs, before it is shown.
@@ -283,6 +359,11 @@ either way the answer is to run `install` again. Neither the record nor codesign
 output is ever printed: both name the signing certificate. `locate` says the same
 things as one `ERROR:` line and exit `2`.
 
+Neither asks whether the bundle carries the hardened runtime. Its designated
+requirement is the same with or without it, so an app installed before the runtime was
+added reads as `HEALTHY` until the next `install` re-signs it with the runtime, and
+after it.
+
 It reads the bundle only. It does not ask macOS whether the permission still stands:
 only an Apple event sent through the app can, which is what `install`'s grant check
 does.
@@ -304,6 +385,7 @@ either way, so its last line is the measurement.
 | Python was upgraded, and the interpreter path the allowlist holds still works | Nothing. The app is the client, and the list holds a path, not a file |
 | The interpreter's path changed, a script moved, or the checkout moved | Run `install` again. Until then the app and `locate` refuse the new path with exit `2`. With a certificate identity the rebuilt app is the same client, so the permission should stand, and the grant check reports whether it does |
 | The app was rebuilt and installed again with the same certificate identity | The permission should stand, with no prompt. The grant check reports whether it does |
+| The installed app predates the hardened runtime, and `install` runs again | The same as a rebuild: the designated requirement is unchanged (measured), so the permission should stand. The grant check reports whether it does, and a `Denied` with no prompt could mean the entitlement is missing or not enough. If a scheduled job also needs another TCC permission (such as iCloud Drive access), be at the Mac for that `install` and confirm it with a supervised run of the job, since the grant check proves Music only |
 | The signing identity changed | Be at the Mac for `install`: macOS should read the app as a new one, and the grant check then raises the prompt again. `install` does not compare the new identity with the installed bundle's, so the prompt is how the change shows |
 | The permission was switched off in System Settings, or the prompt was denied | Allow Music under System Settings > Privacy & Security > Automation > Apple Music Toolbox Runner. Until then macOS refuses every Apple event a job sends through the app (osascript error `-1743`), and `install`'s grant check says so |
 | The app was uninstalled and installed again | The same as a rebuild. `uninstall` itself changes no privacy setting |
@@ -329,13 +411,14 @@ the bundle moved needs installing again.
 | --- | --- |
 | `layout.json` | The app's names, version and home-relative paths |
 | `allowlist.json` | The scripts the app may start |
+| `entitlements.plist` | The entitlements the app is signed with (see *The hardened runtime*) |
 | `<data>/Apple Music Toolbox Runner.app` | The installed bundle; `<data>` is the `data_dir` folder `layout.json` names, under the home folder |
 | `<data>/signer_requirement.txt` | The designated requirement of the bundle `install` last signed, on one line, mode `0600`; `status` and `locate` demand it. It names the signing certificate, so it is never printed, and `uninstall` leaves it |
 | `<data>/grant/result.json` | The last grant check's result |
 | `<data>/logs/grant.err.log` | What the grant check's run wrote to standard error |
 | `<data>/.scratch` | The Swift build's scratch folder, kept between builds |
 | `<data>/.staging-<pid>` | The bundle an install is building, then the old bundle it replaced; gone when the install ends, or, after a killed install, swept by the next one |
-| `<data>/grant/<grant label>.plist` | The grant check's one-shot agent, written and removed by `install`; `layout.json` holds the label. It is kept out of `~/Library/LaunchAgents` on purpose: launchd loads every plist there at login, and an unload launchd cannot confirm keeps the plist for a retry |
+| `<data>/grant/<grant label>.plist` | The grant check's one-shot agent, written and removed by `install`; `layout.json` holds the label. It names the runner app (`AssociatedBundleIdentifiers`, from `layout.json`'s `bundle_id`) so Login Items lists it under that app. It is kept out of `~/Library/LaunchAgents` on purpose: launchd loads every plist there at login, and an unload launchd cannot confirm keeps the plist for a retry |
 
 Every folder under `<data>` that these commands make is made private to its user, by
 signed_app's `make_private` (see `../signed_app/signed_app.md`).
@@ -347,14 +430,17 @@ signed_app's `make_private` (see `../signed_app/signed_app.md`).
 and the clocks are signed_app's fakes, and no test reaches Music.app, osascript or the
 home folder. `samples/README.md` is the hand check of an unsigned build.
 
-The Swift tests under `app/Tests/RunnerCoreTests` cover the app's core with a fake
-spawner, and start no process. The live layer (the spawner, the signal forwarder and the
-self-check) is excluded from coverage, and `app/Tests/RunnerLiveTests` is what proves the
-first two: it runs only with `RUNNER_LIVE=1`, and starts `/usr/bin/true` and `/bin/sh`
-only, never Music.app or osascript. From the `app/` folder:
+The Swift tests under `app/Tests/RunnerCoreTests` cover the app's core, the
+environment's allowlist included, with a fake spawner, and start no process. The live
+layer (the spawner, the signal forwarder and the self-check) is excluded from coverage,
+and `app/Tests/RunnerLiveTests` is what proves the first two: it runs only with
+`RUNNER_LIVE=1`, and starts `/usr/bin/true`, `/bin/sh` and `/usr/bin/python3` only,
+never Music.app or osascript. Its environment tests plant a `PYTHONSTARTUP` file and a
+`PYTHONPATH` folder, show both run when nothing scrubs the environment, and show
+neither runs in a child the runner starts. From the `app/` folder:
 
 ```sh
-RUNNER_LIVE=1 swift test --scratch-path "$(mktemp -d)"
+RUNNER_LIVE=1 swift test --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/runner.XXXXXX")"
 ```
 
 The outside `--scratch-path` keeps SwiftPM's `.build` out of the tree. The self-check is

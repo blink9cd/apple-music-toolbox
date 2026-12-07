@@ -3,9 +3,10 @@
 `build_bundle` resolves the allowlist first (so a bad one stops before the compiler
 runs), builds the Swift package under ``app/`` beside the entry script into a private
 scratch folder inside the runner's data folder, and assembles the bundle with the
-allowlist in its Info.plist. With an identity it signs the bundle and verifies the
-signature, which then covers the allowlist: the runner app checks its own signature
-before it reads the list, so an edited list refuses to run.
+allowlist in its Info.plist. With an identity it signs the bundle, with the hardened
+runtime and the entitlements file beside the entry script, and verifies the signature,
+which then covers the allowlist: the runner app checks its own signature before it reads
+the list, so an edited list refuses to run.
 
 `install` refuses an entry script in a linked git worktree (the allowlist would name
 scripts in a checkout that is often removed) and an absent signing setting. It removes
@@ -59,6 +60,9 @@ APP_PACKAGE_DIRNAME: Final = "app"
 SCRATCH_DIRNAME: Final = ".scratch"
 #: How many hex digits of the package path's digest name its scratch folder.
 _SCRATCH_HASH_CHARS: Final = 16
+#: The app's entitlements, beside the entry script: the one a hardened app needs to send
+#: Apple events, signed in because macOS charges each event a job sends to the app.
+ENTITLEMENTS_FILENAME: Final = "entitlements.plist"
 #: What macOS shows when the app first asks to control Music.app.
 RUNNER_PROMPT: Final = (
     "Apple Music Toolbox Runner runs the Apple Music tools you schedule on this Mac, "
@@ -121,7 +125,13 @@ def _build(
     plist = info_plist(layout, allowlist)
     bundle = app_bundle.assemble(layout, out_dir, built, plist)
     if identity is not None:
-        app_bundle.sign_bundle(host, bundle, identity)
+        app_bundle.sign_bundle(
+            host,
+            bundle,
+            identity,
+            hardened_runtime=True,
+            entitlements=host.script.parent / ENTITLEMENTS_FILENAME,
+        )
     return bundle
 
 

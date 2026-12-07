@@ -1,7 +1,8 @@
 """How the ``--sign`` stage shows an identity and codesign's output: never a name in full.
 
-Private to ``swift_gate``; :mod:`swgate_signing` re-exports :func:`render_identity` and
-:data:`CERTIFICATE_TYPES` and wraps :func:`redact_text` with the home-path rendering.
+Shared with ``signed_app``, through :mod:`swgate_signing`, which re-exports
+:func:`render_identity` and :data:`CERTIFICATE_TYPES` and wraps :func:`redact_text` with
+the home-path rendering; signed_app's front module puts this folder on its path.
 
 Two rules govern every pass here:
 

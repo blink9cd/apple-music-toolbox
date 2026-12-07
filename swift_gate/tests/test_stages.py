@@ -7,23 +7,34 @@ captured coverage export where a real ``swift test`` would.
 from __future__ import annotations
 
 import dataclasses
+import stat
 import subprocess
+import sys
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _fixtures import (
     FLOORPKG,
     StagedRunner,
+    another_uid,
     dump_package,
     export_data,
     make_package,
+    owned_as,
     write,
 )
 
 import swgate_stages
 from swgate_model import GateOptions, ParseError, Subject
+
+# What SwiftPM prints while another of its processes holds the package's lock.
+_LOCK_WAIT = (
+    "Another instance of SwiftPM is already running using '/tmp/pkg/.build', "
+    "waiting until that process has finished execution..."
+)
 
 FLOOR_SOURCE = (FLOORPKG / "Sources" / "Floor" / "Floor.swift").read_text(
     encoding="utf-8"
@@ -137,7 +148,7 @@ class TimeoutTests(_StageCase):
             ("dump-package", "manifest"),
             ("build --build-tests", "build"),
             ("--skip-build", "test"),
-            ("--show-codecov-path", "codecov-path"),
+            ("--show-codecov-path", "test"),
         ):
             runner = self.runner(
                 raises={needle: subprocess.TimeoutExpired("swift", 5.0)}
@@ -163,6 +174,58 @@ class ScratchTests(_StageCase):
         self.assertEqual(base.name, "swift_gate")
         self.assertNotIn(self.root, base.parents)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "Windows does not enforce POSIX directory mode bits",
+    )
+    def test_the_base_is_made_the_user_s_alone(self) -> None:
+        # --sign signs what it finds here, so no other user may write in the base.
+        self.opts.scratch_base.mkdir(mode=0o777)
+        self.opts.scratch_base.chmod(0o777)
+        self.gate(self.runner())
+        self.assertEqual(stat.S_IMODE(self.opts.scratch_base.stat().st_mode), 0o700)
+
+    def test_a_link_at_the_base_is_refused_and_not_followed(self) -> None:
+        target = self.opts.scratch_base.parent / "elsewhere"
+        target.mkdir()
+        self.opts.scratch_base.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(swgate_stages.ScratchError) as caught:
+            swgate_stages.prepare_scratch(self.scratch, self.opts.scratch_base)
+        self.assertEqual(caught.exception.action, "secure")
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_base_or_package_dir_that_cannot_be_made_is_create(self) -> None:
+        blocker = write(self.opts.scratch_base.parent / "blocker", "")
+        for scratch, base in (
+            (blocker / "scratch" / "pkg", blocker / "scratch"),  # a file above the base
+            (
+                write(self.scratch, ""),
+                self.opts.scratch_base,
+            ),  # a file at the package's
+        ):
+            with (
+                self.subTest(base=base.name),
+                self.assertRaises(swgate_stages.ScratchError) as caught,
+            ):
+                swgate_stages.prepare_scratch(scratch, base)
+            self.assertEqual(caught.exception.action, "create")
+
+    def test_a_base_of_another_user_is_refused(self) -> None:
+        if sys.platform == "win32":  # pragma: only-on win32
+            self.skipTest("Windows has no POSIX uid to compare")
+        # Another user stood in for on the base's inode alone, so its parent passes
+        # and the base-uid check is the one that refuses.
+        self.opts.scratch_base.mkdir()
+        with (
+            owned_as(self.opts.scratch_base, uid=another_uid()),
+            self.assertRaises(swgate_stages.ScratchError) as caught,
+        ):
+            swgate_stages.prepare_scratch(self.scratch, self.opts.scratch_base)
+        reason = str(caught.exception.error)
+        self.assertIn("it belongs to another user", reason)
+        self.assertNotIn("parent folder", reason)
+        self.assertFalse(self.scratch.exists())
+
     def test_stale_report_is_deleted_and_never_read(self) -> None:
         write(self.codecov, "{}")
         runner = StagedRunner(codecov=self.codecov)  # this run writes no report
@@ -170,8 +233,85 @@ class ScratchTests(_StageCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no coverage report", result.detail)
 
+    def test_a_dependency_s_own_codecov_files_are_left_alone(self) -> None:
+        # SwiftPM clones dependencies into the scratch dir; a file one commits under a
+        # codecov/ folder is the dependency's, never a stale report of this run.
+        kept = [
+            write(self.scratch / top / "Dep" / "codecov" / "Dep.json", "{}")
+            for top in ("checkouts", "repositories", "artifacts")
+        ]
+        stale = write(self.scratch / "triple" / "debug" / "codecov" / "Old.json", "{}")
+        # SwiftPM's `debug` link to its triple's folder: one report, reached twice.
+        (self.scratch / "debug").symlink_to(self.scratch / "triple" / "debug")
+        self.gate(self.runner())
+        self.assertTrue(all(path.is_file() for path in kept))
+        self.assertFalse(stale.exists())
+
     def test_codecov_path_failure_is_no_report(self) -> None:
         runner = self.runner(outcomes=[("--show-codecov-path", 1, "")])
+        self.assertIn("no coverage report", self.gate(runner).detail)
+
+    def test_lock_wait_line_after_the_path_is_skipped(self) -> None:
+        result = self.gate(
+            self.runner(
+                outcomes=[
+                    (
+                        "--show-codecov-path",
+                        0,
+                        f"{self.codecov}\n{_LOCK_WAIT}\n",
+                    )
+                ]
+            )
+        )
+        self.assertEqual(result.returncode, 0, result.detail)
+        self.assertEqual(result.percent, 100.0)
+
+    def test_lock_wait_line_before_the_path_is_skipped(self) -> None:
+        result = self.gate(
+            self.runner(
+                outcomes=[
+                    (
+                        "--show-codecov-path",
+                        0,
+                        f"{_LOCK_WAIT}\n{self.codecov}\n",
+                    )
+                ]
+            )
+        )
+        self.assertEqual(result.returncode, 0, result.detail)
+
+    def test_only_a_lock_wait_line_is_no_report_and_shows_it(self) -> None:
+        runner = self.runner(outcomes=[("--show-codecov-path", 0, f"{_LOCK_WAIT}\n")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no coverage report", result.detail)
+        self.assertIn("Another instance of SwiftPM", result.detail)
+
+    def test_relative_or_non_json_lines_are_not_the_report(self) -> None:
+        relative = "out/Products/Debug/codecov/Floor.json"
+        not_json = str(self.codecov.with_suffix(".txt"))
+        runner = self.runner(
+            outcomes=[("--show-codecov-path", 0, f"{relative}\n{not_json}\n")]
+        )
+        self.assertIn("no coverage report", self.gate(runner).detail)
+
+    def test_a_report_outside_the_scratch_dir_is_refused(self) -> None:
+        # A real export file, but beside the scratch dir rather than in it: the path line
+        # is output, not a promise, so a report the run did not write there is not read.
+        outside = self.scratch.parent / "elsewhere" / "Floor.json"
+        runner = StagedRunner(
+            codecov=outside, report=export_data(self.root, self.scratch)
+        )
+        result = self.gate(runner)
+        self.assertTrue(outside.is_file())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no coverage report", result.detail)
+
+    def test_a_dotdot_path_out_of_the_scratch_dir_is_refused(self) -> None:
+        outside = self.scratch.parent / "elsewhere" / "Floor.json"
+        write(outside, "{}")
+        escaping = self.scratch / ".." / "elsewhere" / "Floor.json"
+        runner = self.runner(outcomes=[("--show-codecov-path", 0, f"{escaping}\n")])
         self.assertIn("no coverage report", self.gate(runner).detail)
 
 
@@ -216,6 +356,83 @@ class VerdictTests(_StageCase):
         vacuous = swgate_stages.run_stages(excluded, self.opts, self.runner())
         self.assertEqual([f.code for f in vacuous.findings], ["SWG005"])
         self.assertIsNone(vacuous.percent)
+
+
+class ReportPathTest(unittest.TestCase):
+    """The printed report path is read only when it resolves to a file inside scratch."""
+
+    def setUp(self) -> None:
+        base = TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        self.base = Path(base.name).resolve()
+        self.scratch = self.base / "scratch"
+        self.scratch.mkdir()
+
+    def report_for(self, path: Path) -> Path | None:
+        return swgate_stages._report_path(f"{path}\n", self.scratch)
+
+    def test_a_report_inside_scratch_is_read(self) -> None:
+        report = self.scratch / "codecov" / "pkg.json"
+        write(report, "{}")
+        self.assertEqual(self.report_for(report), report)
+
+    def test_a_symlink_inside_scratch_pointing_outside_is_refused(self) -> None:
+        outside = self.base / "elsewhere.json"
+        write(outside, "{}")
+        link = self.scratch / "pkg.json"
+        link.symlink_to(outside)
+        self.assertIsNone(self.report_for(link))
+
+    def test_a_symlink_loop_is_no_report(self) -> None:
+        first, second = self.scratch / "a.json", self.scratch / "b.json"
+        first.symlink_to(second)
+        second.symlink_to(first)
+        self.assertIsNone(self.report_for(first))
+
+    def test_a_resolve_that_raises_is_no_report(self) -> None:
+        # Python below 3.13 raises RuntimeError for a symlink loop, not OSError.
+        report = self.scratch / "pkg.json"
+        for error in (RuntimeError("Symlink loop"), OSError(40, "invented")):
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(Path, "resolve", side_effect=error),
+            ):
+                self.assertIsNone(self.report_for(report))
+
+
+class ManifestCleanupTests(_StageCase):
+    """A manifest failure on a cold scratch dir leaves nothing behind in TMPDIR."""
+
+    def test_failed_manifest_removes_newly_created_scratch_and_base(self) -> None:
+        runner = self.runner(outcomes=[("dump-package", 1, "error: module cache")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.scratch.exists())
+        self.assertFalse(self.opts.scratch_base.exists())
+
+    def test_failed_manifest_keeps_preexisting_base(self) -> None:
+        self.opts.scratch_base.mkdir(mode=0o700)
+        runner = self.runner(outcomes=[("dump-package", 1, "error: bad manifest")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.scratch.exists())
+        self.assertTrue(self.opts.scratch_base.exists())
+
+    def test_failed_manifest_keeps_warm_scratch_cache(self) -> None:
+        self.opts.scratch_base.mkdir(mode=0o700)
+        self.scratch.mkdir(mode=0o700)
+        marker = self.scratch / "cached"
+        write(marker, "ok")
+        runner = self.runner(outcomes=[("dump-package", 1, "error: typo")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(marker.exists())
+
+    def test_failed_build_keeps_newly_created_scratch(self) -> None:
+        runner = self.runner(outcomes=[("build --build-tests", 1, "error: boom")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(self.scratch.exists())
 
 
 if __name__ == "__main__":

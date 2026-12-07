@@ -3,7 +3,8 @@
 The pure half takes stand-ins for mutagen's tag objects, so every format's spelling is
 driven without a real audio file of that format. The reader itself is driven once over
 an invented MP3 holding nothing but an ID3 tag written here, and once with mutagen
-made unimportable.
+made unimportable. A property feeds real mutagen arbitrary bytes behind each container's
+opening, under every collected suffix, and requires an answer, never an exception.
 """
 
 from __future__ import annotations
@@ -17,13 +18,30 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE), str(_HERE.parent / "src")]
 
+import _library_audit_fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import audit_fixtures as af  # noqa: E402 - import follows the sys.path bootstrap above
 import audit_tags as at  # noqa: E402 - import follows the sys.path bootstrap above
 
 _HAS_MUTAGEN = importlib.util.find_spec("mutagen") is not None
+#: Each suffix the walk collects, so every format mutagen is asked to detect is reached.
+_SUFFIXES = (".mp3", ".m4a", ".m4p", ".aac", ".aif", ".aiff", ".wav")
+#: The opening bytes of each container, so the fuzzed bytes get past format detection
+#: and into the tag parsers rather than being refused at the first byte.
+_HEADS = (
+    b"",
+    b"ID3\x04\x00\x00",
+    b"ID3\x03\x00\x00\x00\x00\x00\x7f",
+    b"\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00M4A mp42isom",
+    b"RIFF\x24\x00\x00\x00WAVEfmt ",
+    b"FORM\x00\x00\x00\x40AIFFCOMM",
+    b"\xff\xfb\x90\x00",
+)
 
 
 class ParseNumberPairTest(unittest.TestCase):
@@ -278,6 +296,31 @@ class LoadTagReaderTest(unittest.TestCase):
                     reader = at.load_tag_reader()
                     assert reader is not None
                     self.assertIsNone(reader(Path("/invented") / name))
+
+
+class ReadFileTagsFuzzTest(unittest.TestCase):
+    """The tag reader over arbitrary bytes behind each container's opening."""
+
+    @unittest.skipUnless(_HAS_MUTAGEN, "mutagen is not installed")
+    @given(
+        head=st.sampled_from(_HEADS),
+        body=st.binary(max_size=512),
+        suffix=st.sampled_from(_SUFFIXES),
+    )
+    def test_fuzz_read_file_tags(self, head: bytes, body: bytes, suffix: str) -> None:
+        # Through real mutagen: whatever the bytes, the reader answers FileTags or None
+        # and never raises, and any number it reads is inside the bound.
+        import mutagen
+        from mutagen.id3 import ID3
+
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch) / f"fuzzed{suffix}"
+            path.write_bytes(head + body)
+            found = at.read_file_tags(path, mutagen.File, ID3)
+        if found is not None:
+            self.assertIsInstance(found, at.FileTags)
+            for number in (found.disc, found.track, found.total):
+                self.assertLessEqual(number or 0, at.LARGEST_NUMBER)
 
 
 if __name__ == "__main__":

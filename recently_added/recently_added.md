@@ -146,6 +146,15 @@ Music.app's real dictionary, is the job of album_scan's `test_live_music.py` in 
 media_feeds project: a live smoke test at the process boundary, run against the real
 `osascript`, that skips when it cannot reach Music.app.
 
+The reply is built from the library's own tags, so `_rank_albums` carries a `# fuzz-target`
+marker and `tests/test_rank_albums_fuzz.py` holds its properties: over replies mixing rows in
+Music.app's shape with rows in any other (wrong tab counts, every ISO shape `fromisoformat`
+reads, impossible numbers, stray escapes, NULs, other line separators), and over arbitrary
+text, it never raises, and every album it returns is named, appears once, is dated no later
+than a day past `today`, and is ranked newest first, with at most `count` returned. Most
+generated replies keep two or more albums, so the grouping and the order are exercised
+rather than passed vacuously.
+
 It ships no `samples/` directory: a pure library with no CLI, whose "output" is a
 Python value or an empty list, never a file, so there is no input-to-output pair a
 samples directory could show.

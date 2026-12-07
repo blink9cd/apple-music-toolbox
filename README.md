@@ -25,7 +25,7 @@ One folder per tool or shared library, each carrying its own code, companion doc
 | --- | --- |
 | `recently_added/` | The library that asks Music.app for its most recently added albums, by its own "date added": the AppleScript query, the `AlbumRef` type, and the subprocess seam. `album_stats` imports it. No CLI, never run directly. |
 | `album_stats/` | `album_stats.py` reports one album's track count, favorited-track count and year tag, asked of Music.app. A CLI. |
-| `tag_refresh/` | `tag_refresh.py` makes Music.app reread the tags of MP3s whose tags changed on disk: every file track of the library in batches (`--whole-library`), or only the MP3s named by `--track`, `--album`, or a list file (`--tracks-from`), such as the one lyricsmith's `album` and `sweep` write with `--changed-list`. Every call to Music.app is bounded, it never launches Music.app itself (a call made after Music quits mid-run relaunches it), and `--dry-run` refreshes nothing. macOS only. A CLI; see `tag_refresh/tag_refresh.md`. |
+| `tag_refresh/` | `tag_refresh.py` makes Music.app reread the tags of MP3s whose tags changed on disk: every file track of the library in batches (`--whole-library`), or only the MP3s named by `--track`, `--album`, or a list file (`--tracks-from`), such as one written by a tagger or lyrics tool. Every call to Music.app is bounded, it never launches Music.app itself (a call made after Music quits mid-run relaunches it), and `--dry-run` refreshes nothing. macOS only. A CLI; see `tag_refresh/tag_refresh.md`. |
 | `library_audit/` | `library_audit.py` compares a library folder's audio files with Music.app's file tracks, read-only: files with no track, tracks whose file is gone, track-number gaps, and album folders whose files and tracks differ in count. It reads Music.app through `tag_refresh/src/`'s calls and never writes to it. macOS only. A CLI; see `library_audit/library_audit.md`. |
 | `play_count_baseline/` | `play_count_baseline.py` writes Music.app's lifetime play count for every track as one listensmith baseline JSON file, checked against the contract copy under `scrobbler/contract/` before it is written and again after, read-only. It reads Music.app through `tag_refresh/src/`'s calls, never launches it, and never writes to it. macOS only. A CLI; see `play_count_baseline/play_count_baseline.md`. |
 | `scrobbler/` | listensmith's Music.app adapter: a SwiftPM package under `scrobbler/app/` that watches what Music.app plays, queues each play as a listensmith record, and sends the queue to the listensmith store and relay on `127.0.0.1`, plus `scrobbler.py`, which builds, signs, installs, uninstalls, and reports on it through a LaunchAgent. It never controls playback, never launches Music.app, and sends nothing beyond the loopback address. `scrobbler/contract/` is a checked copy of the listensmith contract it writes to. macOS 14 or newer. See `scrobbler/scrobbler.md`. |
@@ -47,7 +47,8 @@ scrobbler brings its own: `launchd_agent` (its LaunchAgent, installed and read b
 `atomic_write`, `bounded_run`, and `os_schedule_gen`, which that library imports; `swift_gate`, the Swift
 gate whose signing reader and redaction the scrobbler's build reuses, with `pyproject_config`,
 `venv_prune`, and `nested_checkout` (another checkout's top, told by its `.git` entry),
-which it imports; and `tool_subdirs`, the folder conventions some of those suites import.
+which it imports; `inkscape_locate` (finding the Inkscape command for rendering the
+scrobbler's app icon); and `tool_subdirs`, the folder conventions some of those suites import.
 
 A module reaches its siblings at one fixed place on `sys.path`: directly under the project
 root, derived from the module's own `__file__`. See `stdio_utf8/stdio_utf8.md`, "How this
@@ -82,12 +83,14 @@ Python 3.12 or newer for every tool (see Install below). Beyond it, each needs:
 - **`play_count_baseline`**: macOS; Music.app already running (it never launches it, and
   only ever reads from it); the terminal's permission to control Music.app, through
   `osascript` as above; and the `contract` extra, which holds `jsonschema`.
-- **`scrobbler`**: macOS 14 or newer, Music.app, and the Swift toolchain (Xcode or the
-  Command Line Tools, Swift 6 or newer) to build the app. Installing it also needs a
-  code-signing identity, named in a signing setting outside this checkout, and a
-  listensmith store and relay running on this Mac to receive what it sends; the build and
-  its tests need neither. `scrobbler/scrobbler.md` has the signing setting and every
-  step, and *Getting a signing identity* below how to find or make an identity.
+- **`scrobbler`**: macOS 14 or newer, Music.app, the Swift toolchain (Xcode or the
+  Command Line Tools, Swift 6 or newer), and Inkscape (on `PATH`, through `$INKSCAPE`, or
+  as `/Applications/Inkscape.app`, e.g. `brew install --cask inkscape`) to render the app
+  icon during `build` and `install`. Installing it also needs a code-signing identity,
+  named in a signing setting outside this checkout, and a listensmith store and relay
+  running on this Mac to receive what it sends; the build and its tests need neither.
+  `scrobbler/scrobbler.md` has the signing setting and every step, and *Getting a signing
+  identity* below how to find or make an identity.
 - **`runner`**: macOS 14 or newer, and the Swift toolchain (Xcode or the Command Line
   Tools, Swift 6 or newer) to build the app. `build` and `install` must run from a git
   clone of this repository, not a copy of its files: the allowlist's paths are relative
@@ -215,8 +218,8 @@ The scrobbler's and the runner's Swift packages have tests of their own, which t
 does not run:
 
 ```bash
-swift test --package-path scrobbler/app --scratch-path "$(mktemp -d)"
-swift test --package-path runner/app --scratch-path "$(mktemp -d)"
+swift test --package-path scrobbler/app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/apple_music_toolbox.XXXXXX")"
+swift test --package-path runner/app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/apple_music_toolbox.XXXXXX")"
 ```
 
 The outside `--scratch-path` keeps SwiftPM's `.build` out of the clone.

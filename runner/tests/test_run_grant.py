@@ -89,7 +89,14 @@ class GrantPlistTest(GrantCase):
                 ],
                 "RunAtLoad": True,
                 "StandardErrorPath": str(paths.data_dir / "logs" / "grant.err.log"),
+                "AssociatedBundleIdentifiers": [self.kit.layout.bundle_id],
             },
+        )
+
+    def test_the_agent_names_the_runner_app(self) -> None:
+        plist = plistlib.loads(self.plist())
+        self.assertEqual(
+            plist["AssociatedBundleIdentifiers"], ["local.apple-music-toolbox.runner"]
         )
 
     def test_launchd_never_restarts_it(self) -> None:

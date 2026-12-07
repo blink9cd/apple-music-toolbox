@@ -23,6 +23,9 @@ final class FakeMusicBridge: MusicBridge {
   private var heldPermissions: [@MainActor @Sendable (AutomationPermission) -> Void] = []
   /// Each call, by name, in order.
   private(set) var calls: [String] = []
+  /// Called with each call's name as the call begins, so a test can look at what the
+  /// coordinator had already done by then.
+  var observe: (@MainActor (String) -> Void)?
   /// The notice handler `start` was given.
   private var onNotice: (@MainActor (PlayerNotice) -> Void)?
   /// The quit handler `start` was given.
@@ -31,18 +34,18 @@ final class FakeMusicBridge: MusicBridge {
   func start(
     onNotice: @escaping @MainActor (PlayerNotice) -> Void, onQuit: @escaping @MainActor () -> Void
   ) {
-    calls.append("start")
+    note("start")
     self.onNotice = onNotice
     self.onQuit = onQuit
   }
 
   func isMusicRunning() -> Bool {
-    calls.append("running")
+    note("running")
     return running
   }
 
   func requestPermission(_ done: @escaping @MainActor @Sendable (AutomationPermission) -> Void) {
-    calls.append("permission")
+    note("permission")
     if let permission { done(permission) } else { heldPermissions.append(done) }
   }
 
@@ -58,12 +61,12 @@ final class FakeMusicBridge: MusicBridge {
   }
 
   func readPosition() -> Result<PositionRead, SnapshotReadError> {
-    calls.append("position")
+    note("position")
     return position
   }
 
   func readSnapshot() -> Result<TrackSnapshot, SnapshotReadError> {
-    calls.append("snapshot")
+    note("snapshot")
     return snapshot
   }
 
@@ -76,6 +79,12 @@ final class FakeMusicBridge: MusicBridge {
   func quit() {
     running = false
     onQuit?()
+  }
+
+  /// Record the call `name` and show it to `observe`.
+  private func note(_ name: String) {
+    calls.append(name)
+    observe?(name)
   }
 
   /// How many times `name` was called.

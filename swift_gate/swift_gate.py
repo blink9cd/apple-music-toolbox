@@ -8,9 +8,13 @@ coverage markers, ``swift build --build-tests --enable-code-coverage -Xswiftc
 -warnings-as-errors``, ``swift test``, and region coverage parsed from the llvm-cov export;
 then, only with ``--sign``, ``codesign`` signs and verifies a copy of each executable
 product with the identity read from ``--signing-config``, a file outside every checkout.
-Builds go to a scratch dir under the system temp dir, never into the checkout.
+Builds go to a scratch dir under the system temp dir, never into the checkout, and its
+base is made the user's alone; a ``--scratch-path`` base is judged as found instead,
+never chmodded, and a link there is refused rather than followed. Either base's parent must
+be the user's or root's, and the package's dir is made through the judged base's descriptor.
 
-Findings are reported as ``CODE path:line: message``:
+Findings are reported as ``CODE path:line: message`` (``CODE path: message`` for a
+file- or package-level finding):
 
 ======  ==============================================================
 SWG001  the macOS platform is missing or is not ``macos_floor`` exactly
@@ -20,11 +24,13 @@ SWG004  a marker that excludes no coverage region (dead)
 SWG005  no code region measured: the result verifies nothing
 ======  ==============================================================
 
-Exit 0 clean, or nothing to gate; 1 findings, a build or test failure, a timeout, or
-coverage below ``--min-percent``; 2 could not run (no Swift toolchain or not macOS, Swift
-outside any SwiftPM package, a missing ``macos_floor``, an untrusted dump or export, a
-scratch dir that cannot be created or cleared, or, with ``--sign``, a malformed signing
-setting or one inside a checkout).
+Exit 0 clean, or nothing to gate; 1 findings, a failed dump, build or test run, no
+coverage report, a timeout, coverage below ``--min-percent``, or, with ``--sign``, a
+failed ``codesign`` sign or verify; 2 could not run (not macOS, no Swift toolchain, Swift
+outside any SwiftPM package, a missing or malformed ``macos_floor``, unreadable config,
+an untrusted dump or export, a scratch dir that cannot be created, secured or cleared,
+any other OS error, or, with ``--sign``, a malformed signing setting, one inside a
+checkout, a git that cannot answer, or no ``codesign``).
 Needs Python 3.11+ (stdlib ``tomllib``).
 """
 
@@ -35,7 +41,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 # Sibling shared libraries, resolved from this file's own location, never the working
@@ -54,7 +60,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from swgate_config import read_config, require_floor  # noqa: E402 - same bootstrap
 from swgate_model import (  # noqa: E402 - same bootstrap
-    PREREQ_GROUP,
     SUBJECT_NOT_SWIFTPM,
     SUBJECT_NOTHING,
     ConfigError,
@@ -68,9 +73,14 @@ from swgate_model import (  # noqa: E402 - same bootstrap
     os_reason,
 )
 from swgate_report import format_results  # noqa: E402 - same bootstrap
+
+# git's environment and bound are the signing module's, shared with signed_app; the suites
+# reach them through this module too.
 from swgate_signing import (  # noqa: E402 - same bootstrap
+    GIT_TIMEOUT_SECONDS,
     checkout_roots,
     enclosing_checkout,
+    git_environment,
     home_or_default,
     read_signing_identity,
     render_path,
@@ -78,6 +88,7 @@ from swgate_signing import (  # noqa: E402 - same bootstrap
 from swgate_stages import (  # noqa: E402 - same bootstrap
     ScratchError,
     SwiftLaunchError,
+    canonical_base,
     default_scratch_base,
     run_stages,
 )
@@ -87,16 +98,8 @@ DEFAULT_MIN_PERCENT = 100.0
 # Generous per-call bound: a cold SwiftPM build is legitimately slow. The point is that a
 # wedged toolchain cannot hang the gate, since an outer deadline fires only between calls.
 DEFAULT_TIMEOUT_SECONDS = 1200.0
-# A git top-level or worktree query answers at once; a bound that long means git is wedged.
-GIT_TIMEOUT_SECONDS = 60.0
 # Kept symbolic so --help never prints the running user's home; expanded when parsed.
 DEFAULT_SIGNING_CONFIG = "~/.config/swift_gate/signing.toml"
-# The environment variables that redirect or bound git's repository discovery.
-_GIT_DISCOVERY = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES", "GIT_COMMON_DIR"}
-)
-# git's untranslated messages, which the "not a git repository" match depends on.
-_GIT_LOCALE = "C"
 _HOST_PLATFORM = "darwin"
 
 
@@ -120,20 +123,6 @@ def _run_git(  # pragma: no cover - real subprocess seam, faked in tests
     """Run one ``git`` query in *cwd*, capturing its output, bounded by *timeout*."""
     env = git_environment(os.environ)
     return bounded_run.run_bounded(list(argv), cwd=cwd, timeout=timeout, env=env)
-
-
-def git_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """*environ* without the variables that steer git's repository discovery, in locale C.
-
-    A gate launched from a git hook inherits ``GIT_DIR``, and a ceiling or work-tree
-    variable can make git answer "not a git repository" for a checkout: either would let
-    the outside-every-checkout check answer about the wrong repository, or none. ``LC_ALL=C`` keeps git's
-    stderr in English, because that phrase is matched verbatim and a translated session
-    would turn "no checkout" into an exit 2.
-    """
-    env = {key: value for key, value in environ.items() if key not in _GIT_DISCOVERY}
-    env["LC_ALL"] = _GIT_LOCALE
-    return env
 
 
 def _expanded_path(text: str) -> Path:
@@ -178,8 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Gate SwiftPM packages: strict build, tests, 100% region coverage.",
         formatter_class=help_formatter.ReqAwareDefaultsFormatter,
         epilog=(
-            f"Prerequisites: macOS with the Swift toolchain (prerequisite group "
-            f"{PREREQ_GROUP!r}: Xcode or the Command Line Tools), and [tool.swift_gate] "
+            "Prerequisites: macOS with a Swift toolchain (Xcode or the Command Line "
+            "Tools), and [tool.swift_gate] "
             "macos_floor in the nearest pyproject.toml. Order per package: swift package "
             "dump-package (SWG001 floor, SWG002 tools version and language mode 6), the "
             "// coverage: ignore: <reason> marker scan (SWG003), swift build --build-tests "
@@ -191,10 +180,13 @@ def build_parser() -> argparse.ArgumentParser:
             "executable product (the identity is read from --signing-config, which must "
             "live outside every checkout; absent, signing reports not configured and "
             "passes). Exit codes: 0 clean or nothing "
-            "to gate; 1 findings, a build or test failure, a timeout, or coverage below "
-            "--min-percent; 2 could not run (no toolchain, not macOS, Swift outside any "
-            "SwiftPM package, no macos_floor, an untrusted dump or export, or a scratch "
-            "dir that cannot be created or cleared)."
+            "to gate; 1 findings, a build or test failure, a timeout, coverage below "
+            "--min-percent, or with --sign a failed codesign sign or verify; 2 could not "
+            "run (no toolchain, not macOS, Swift outside any SwiftPM package, a missing "
+            "or malformed macos_floor or config, an untrusted dump or export, a scratch "
+            "dir that cannot be created, secured or cleared, any other OS error, or with "
+            "--sign a malformed signing setting, one inside a checkout, a git that cannot "
+            "answer, or no codesign)."
         ),
     )
     parser.add_argument(
@@ -225,7 +217,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Base dir for build scratch, one hashed subdir per package; when omitted, "
-        "swift_gate under the system temp dir.",
+        "swift_gate under the system temp dir, created or tightened to mode 0700. A "
+        "given base is never chmodded: absent, it is created mode 0700; present, it "
+        "must be a folder, not a link, of the running user's that group or others "
+        "cannot write. Either base's parent must be the running user's or root's, "
+        "and one group or others cannot write unless it has the sticky bit. "
+        "Otherwise the gate exits 2 naming what to fix.",
     )
     parser.add_argument(
         "--timeout-seconds",
@@ -330,15 +327,17 @@ def _gate_all(
     swift = locate_swift(args.swift, sys.platform)
     if swift is None:
         print(
-            f"ERROR: no Swift toolchain on this host (needs macOS and prerequisite group "
-            f"{PREREQ_GROUP!r}; host {sys.platform}, --swift {args.swift})",
+            "ERROR: no Swift toolchain found: swift_gate needs macOS and Xcode or the "
+            f"Command Line Tools (host {sys.platform}; looked for "
+            f"{args.swift or 'swift on PATH'})",
             file=sys.stderr,
         )
         return 2
     opts = GateOptions(
         swift=swift,
         macos_floor=floor,
-        scratch_base=(args.scratch_path or default_scratch_base()).resolve(),
+        scratch_base=canonical_base(args.scratch_path or default_scratch_base()),
+        scratch_base_given=args.scratch_path is not None,
         min_percent=args.min_percent,
         timeout=args.timeout_seconds,
         signing=signing,

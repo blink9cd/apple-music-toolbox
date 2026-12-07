@@ -103,6 +103,28 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   #expect(status.count == 17)
 }
 
+// Listensmith item 31: `install` confirms a start from `status.json`, and a start whose
+// first write waited on asking Music (the running checks, the permission request) missed
+// its deadline. So the start is on disk before the bridge hears anything.
+@MainActor @Test func theFirstStatusIsWrittenBeforeMusicIsAskedAnything() throws {
+  let rig = try CoordinatorRig()
+  var firstCall: String?
+  var statusAtFirstCall: [String: Any]?
+  rig.bridge.observe = { name in
+    guard firstCall == nil else { return }
+    firstCall = name
+    statusAtFirstCall = try? rig.status()
+  }
+  rig.coordinator.start()
+  #expect(firstCall != nil)
+  let status = try #require(statusAtFirstCall)
+  #expect(status["started_at"] as? Double == base)
+  #expect(status["pid"] as? Int == 4242)
+  // Nothing has asked Music yet, so the first write does not claim it runs.
+  #expect(status["music_running"] as? Bool == false)
+  #expect(status["automation_asked_at"] is NSNull)
+}
+
 @MainActor @Test func activityTurnsOnWithPlayAndOffWithPause() throws {
   let rig = try CoordinatorRig()
   rig.bridge.snapshot = .success(snapshot())
