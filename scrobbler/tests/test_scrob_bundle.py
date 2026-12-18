@@ -13,7 +13,9 @@ import plistlib
 import stat
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -196,6 +198,15 @@ class SignTest(BundleCase):
 
 class IconTest(BundleCase):
     """The bundle carries the app icon, built from the committed drawings."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Exercise the SVG-render path even though a pre-rendered AppIcon.icns is committed.
+        patcher = mock.patch.object(
+            app_icon, "build_icns", partial(app_icon.build_icns, use_prebuilt=False)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_the_bundle_carries_the_app_icon(self) -> None:
         self.build()

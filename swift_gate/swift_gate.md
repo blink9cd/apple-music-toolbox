@@ -92,6 +92,48 @@ package dir is `ERROR: could not secure the scratch directory:
 of a product, the coverage report's read) is `ERROR: an OS error stopped the gate:
 <Class>: <reason>`, also exit 2. None of these names the absolute path.
 
+### Pruning the build folders of deleted packages
+
+Task worktrees are throwaway, and each leaves a build folder of a few hundred MB under the
+base whose package path is gone once the worktree is removed; only an outside temp sweep,
+days later, would reclaim it. So each package's dir records its package's resolved path in a
+marker file, `.swift_gate-package` (UTF-8, the path only), and each run, before it builds,
+removes the siblings under the same base whose recorded package no longer exists. This holds
+for the default base and a `--scratch-path` base alike, since both are the user's own.
+
+- **The marker** is written only into a package dir that passed the base and package-dir
+  checks in the list before this section, through that dir's open descriptor: a fresh temp
+  file (exclusive, no-follow) renamed over the marker, so a link planted at the marker is
+  replaced, never followed. It is rewritten only when missing or different. A marker that
+  cannot be written is skipped: the dir is then only left unpruned.
+- **A sibling is removed only when all of these hold:** it is a real folder, not a link,
+  belonging to the running user (opened no-follow, its owner read from that descriptor); it
+  holds a marker that is a regular file, not a link, whose text is an absolute path of at
+  most 4096 bytes with no NUL; that path hashes, by the same rule as above, to the sibling's
+  own name, so a planted or stale marker can never condemn another folder; the path is not
+  found (any other error checking it keeps the folder); and the sibling is not this run's
+  own package dir, even if its package vanished mid-run.
+- **The base is judged again** before anything in it is removed: it is opened by path
+  without following a link, and pruning is skipped entirely unless that descriptor shows a
+  folder of the running user's that group and others may not write.
+- **Removal** first renames the sibling, relative to the base's descriptor, to a tombstone
+  named `.swift_gate-removing-` plus random hex, then checks that the tombstone has the
+  device and inode of the folder judged, whose descriptor stays open from the judgment on. A
+  different folder (one swapped in after the judgment) is never removed and never renamed
+  back, since no exclusive rename exists and putting it back could replace an empty folder a
+  new run just made; it stays as a tombstone for the outside sweep. Only a proven tombstone
+  is removed, with `shutil.rmtree` relative to the base's descriptor, and only where Python
+  reports rmtree resistant to a link swapped in mid-walk
+  (`shutil.rmtree.avoids_symlink_attacks`); elsewhere nothing is pruned. An error on one
+  sibling skips that sibling only: pruning never prints, never changes the exit code, and
+  never stops the run.
+- **A dir with no marker** (one built before markers existed) is left alone for the outside
+  sweep, and so is a tombstone whose removal failed: its name is no package path's hash,
+  so no marker can match it.
+- **A package recreated at a gone path** gets a fresh dir: the old one was renamed away
+  before its removal began. A run already building inside that dir when it is renamed can
+  still fail; run it again.
+
 ## Discovery
 
 - No `.swift` file and no `Package.swift` under `--path`: exit 0,
@@ -108,7 +150,7 @@ of a product, the coverage report's read) is `ERROR: an OS error stopped the gat
 
 The walk prunes `.build`, `.swiftpm`, `DerivedData`, the usual VCS and cache dirs, any
 virtualenv, every exclude, and any other checkout below `--path` (a directory holding a
-`.git` file or folder, such as a session worktree), though never `--path` itself. A
+`.git` file or folder, such as a linked worktree), though never `--path` itself. A
 dependency checkout under `.build` is therefore never a
 subject. A folder of illustrative `.swift` samples is kept out the same way, by listing it in
 `[tool.swift_gate] exclude`.

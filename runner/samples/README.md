@@ -1,7 +1,7 @@
 # Build sample
 
 A hand check of what `runner.py build` puts into the app bundle, with no signing
-identity, no launchd, no Music.app and no permission prompt. `Info.plist` is the property
+identity, no launchd, no Music.app, and no permission prompt. `Info.plist` is the property
 list an unsigned build writes; `grant.plist` is the one-shot launchd agent `install`
 loads to check the app's permission.
 
@@ -16,8 +16,10 @@ Both files show this machine's paths as placeholders:
 ## The hand check
 
 From this folder, build the bundle into a fresh folder, with no `--sign`. It needs the
-Swift toolchain, and compiles into a private scratch folder inside the runner's data
-folder (`data_dir` in `../layout.json`, under the home folder), never into the checkout:
+Swift toolchain (and Inkscape only if `../icon/AppIcon.icns` is absent or being
+regenerated), and compiles into a private scratch
+folder inside the runner's data folder (`data_dir` in `../layout.json`, under the home
+folder), never into the checkout:
 
 ```sh
 out="$(mktemp -d "${TMPDIR:-/tmp}/runner.XXXXXX")"
@@ -39,6 +41,8 @@ the file:
   checkout's root.
 - `NSAppleEventsUsageDescription` is the sentence macOS shows when the app first asks to
   control Music.
+- `CFBundleIconFile` is `AppIcon`, matching `AppIcon.icns` in the bundle's `Resources`
+  folder.
 - The names are `Apple Music Toolbox Runner`, and the identifier is
   `local.apple-music-toolbox.runner`.
 

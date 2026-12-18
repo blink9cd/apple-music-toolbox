@@ -35,7 +35,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from swgate_coverage import measure, parse_export
-from swgate_manifest import check_manifest, parse_dump_package
+from swgate_manifest import (
+    check_manifest,
+    is_safe_executable_name,
+    parse_dump_package,
+)
 from swgate_markers import Marker, apply_markers, scan_markers
 from swgate_model import (
     Configured,
@@ -50,12 +54,14 @@ from swgate_model import (
 
 # Re-exported: the scratch rules live in their own module, and every caller and suite
 # reaches them through this one.
+from swgate_prune import prune_dead_scratch as prune_dead_scratch
 from swgate_scratch import ScratchError as ScratchError
 from swgate_scratch import canonical_base as canonical_base
 from swgate_scratch import cleanup_unused_scratch as cleanup_unused_scratch
 from swgate_scratch import default_scratch_base as default_scratch_base
 from swgate_scratch import make_base_private as make_base_private
 from swgate_scratch import prepare_scratch as prepare_scratch
+from swgate_scratch import scratch_and_key as scratch_and_key
 from swgate_scratch import scratch_for as scratch_for
 from swgate_scratch import secure_given_base as secure_given_base
 from swgate_signing import home_or_default, redact, render_identity, render_path
@@ -363,15 +369,24 @@ def _sign_products(
     bin_dir = _bin_path(ctx)
     if bin_dir is None:
         return _noted(verdict, "signing: swift build --show-bin-path failed", 1)
+    bin_root = bin_dir.resolve()
     shown = render_identity(setting.identity)
     with tempfile.TemporaryDirectory(prefix="swift_gate_sign_") as tmp:
+        tmp_root = Path(tmp).resolve()
         for name in executables:
+            if not is_safe_executable_name(name):
+                return _noted(verdict, f"signing: unsafe executable name {name!r}", 1)
             built = bin_dir / name
-            if not built.is_file():
+            if not built.is_file() or not built.resolve().is_relative_to(bin_root):
                 return _noted(
                     verdict, f"signing: no built product {name} in the bin path", 1
                 )
-            copy = Path(shutil.copy2(built, Path(tmp) / name))
+            dest = Path(tmp) / name
+            if not dest.resolve().is_relative_to(tmp_root):
+                return _noted(
+                    verdict, f"signing: unsafe copy destination for {name!r}", 1
+                )
+            copy = Path(shutil.copy2(built, dest))
             failure = _sign_one(ctx, copy, setting.identity)
             if failure is not None:
                 return _noted(verdict, failure[1], failure[0])
@@ -430,10 +445,17 @@ def run_stages(
     since the two seams share one shape. The CLI passes its own. The scratch dir is made
     first, so a scratch failure raises :class:`ScratchError` before any stage runs.
     """
-    scratch = scratch_for(subject.root, opts.scratch_base)
+    scratch, package_key = scratch_and_key(subject.root, opts.scratch_base)
     base_existed = opts.scratch_base.exists()
     scratch_existed = scratch.exists()
-    prepare_scratch(scratch, opts.scratch_base, given=opts.scratch_base_given)
+    prepare_scratch(
+        scratch,
+        opts.scratch_base,
+        given=opts.scratch_base_given,
+        package_key=package_key,
+    )
+    # Throwaway worktrees leave build folders behind; drop those whose package is gone.
+    prune_dead_scratch(opts.scratch_base, keep=scratch.name)
     ctx = StageContext(
         subject,
         opts,

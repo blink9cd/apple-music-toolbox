@@ -14,7 +14,7 @@ wrong*, where nothing in the gate family would go red:
   names are pinned explicitly, not merely asserted unequal to something.
 * **The public/private split.** ``tests`` is reached by a runner through an
   aggregator; ``lib`` and ``src`` serve only their own tool. Getting that
-  backwards would apply the stray rule to the one directory whose entire purpose
+  backward would apply the stray rule to the one directory whose entire purpose
   is holding ``test_*.py``, or omit it from the two where such a file silently
   cuts that directory out of the parent folder's run.
 * **The fold.** ``folder_layout`` compares a stem to its folder name

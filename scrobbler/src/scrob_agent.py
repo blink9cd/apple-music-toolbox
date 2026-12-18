@@ -44,7 +44,9 @@ import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
+from xml.parsers.expat import ExpatError
 
+import app_location
 import launchd_agent
 import scrob_bundle
 import scrob_status
@@ -126,7 +128,7 @@ def stage_bundle(host: Host, layout: Layout, paths: ScrobPaths, identity: str) -
 
 
 def _swap(host: Host, paths: ScrobPaths, staged: Path) -> None:
-    """Swap the staged bundle in, in one step, then remove the staging folder.
+    """Swap the staged bundle in, register it, then remove the staging folder.
 
     After an upgrade the staging folder holds the old bundle, so removing it removes
     that too; a failure to remove it is a warning, since the new app is in place.
@@ -138,6 +140,7 @@ def _swap(host: Host, paths: ScrobPaths, staged: Path) -> None:
             f"could not swap the new app into {paths.app_bundle} "
             f"({type(error).__name__})"
         ) from None
+    app_location.register(host, paths.app_bundle)
     try:
         shutil.rmtree(staged.parent)
     except OSError as error:
@@ -163,8 +166,12 @@ def _is_earlier_copy(
     just installed. A link is never followed, and a folder whose Info.plist is absent or
     unreadable is not ours to judge, so both are kept.
     """
+    # `paths.legacy_bundle` is the current name's old copy in the data folder, not an
+    # earlier name; `retire_legacy` handles it after `confirm_started` once agent plists
+    # have been checked.
     if (
         same(candidate, paths.app_bundle)
+        or same(candidate, paths.legacy_bundle)
         or candidate.is_symlink()
         or not candidate.is_dir()
     ):
@@ -172,7 +179,7 @@ def _is_earlier_copy(
     try:
         with (candidate / "Contents" / "Info.plist").open("rb") as handle:
             info = plistlib.load(handle)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except (OSError, plistlib.InvalidFileException, ValueError, ExpatError):
         return False
     return isinstance(info, dict) and info.get("CFBundleIdentifier") == layout.bundle_id
 
@@ -306,6 +313,7 @@ def _install_bundle(
     try:
         make_private(paths.data_dir)
         sweep_stale_work(paths.data_dir, host.pid, host.err)
+        app_location.require_app_folder(paths.app_dir, paths.data_dir, host.uid)
         staged = stage_bundle(host, layout, paths, identity)
         try:
             return _replace_agent(host, layout, paths, staged)
@@ -336,6 +344,14 @@ def install(host: Host, layout: Layout) -> int:
         f"{prompt_advice(started)}",
         file=host.out,
     )
+    if paths.legacy_bundle != paths.app_bundle:
+        result = app_location.retire_legacy(
+            host,
+            paths.legacy_bundle,
+            layout.bundle_id,
+            app_location.agent_plists(paths.launch_agents_dir),
+        )
+        app_location.report_retirement(host, paths.legacy_bundle, result)
     return 0
 
 
@@ -346,7 +362,7 @@ def uninstall(host: Host, layout: Layout) -> None:
         host.launchctl, label=layout.launchd_label, plist_path=paths.launch_agent_plist
     )
     print(
-        f"uninstalled the agent; kept the app, the queue and the state in "
-        f"{paths.data_dir}, and the config in {paths.config_file.parent}",
+        f"uninstalled the agent; kept the app in {paths.app_dir}, the queue and the "
+        f"state in {paths.data_dir}, and the config in {paths.config_file.parent}",
         file=host.out,
     )

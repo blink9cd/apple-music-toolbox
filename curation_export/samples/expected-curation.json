@@ -1,0 +1,113 @@
+{
+  "exported_at": "2026-12-12T12:00:00Z",
+  "playlists": [
+    {
+      "description": "Long drive picks",
+      "disliked": false,
+      "favorited": false,
+      "kind": "standard",
+      "name": "Road Trip",
+      "parent_persistent_id": null,
+      "persistent_id": "F1B2C3D4E5F60001",
+      "rules_exported": null,
+      "track_persistent_ids": [
+        "A1B2C3D4E5F60001",
+        "A1B2C3D4E5F60002"
+      ]
+    },
+    {
+      "description": "",
+      "disliked": false,
+      "favorited": false,
+      "kind": "folder",
+      "name": "Moods",
+      "parent_persistent_id": null,
+      "persistent_id": "F1B2C3D4E5F60002",
+      "rules_exported": null,
+      "track_persistent_ids": []
+    },
+    {
+      "description": "Highly rated tracks",
+      "disliked": false,
+      "favorited": true,
+      "kind": "smart",
+      "name": "Top Rated",
+      "parent_persistent_id": "F1B2C3D4E5F60002",
+      "persistent_id": "F1B2C3D4E5F60003",
+      "rules_exported": false,
+      "track_persistent_ids": [
+        "A1B2C3D4E5F60001"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "folders_exported": 1,
+    "library_tracks_scanned": 4,
+    "playlists_exported": 2,
+    "smart_playlists_exported": 1,
+    "tracks_disliked": 1,
+    "tracks_exported": 3,
+    "tracks_favorited": 1,
+    "tracks_rated": 1
+  },
+  "tracks": [
+    {
+      "album": "Example Album",
+      "album_artist": "Example Artist",
+      "album_disliked": false,
+      "album_favorited": false,
+      "album_rating": null,
+      "artist": "Example Artist",
+      "database_id": 101,
+      "disc_number": 1,
+      "disliked": false,
+      "duration_ms": 215000,
+      "favorited": true,
+      "location": "/music/Example Artist/Example Album/01 Opening.mp3",
+      "name": "Opening Signal",
+      "persistent_id": "A1B2C3D4E5F60001",
+      "rating": 80,
+      "track_number": 1,
+      "year": 2020
+    },
+    {
+      "album": "Example Album",
+      "album_artist": "Example Artist",
+      "album_disliked": false,
+      "album_favorited": false,
+      "album_rating": null,
+      "artist": "Example Artist",
+      "database_id": 102,
+      "disc_number": 1,
+      "disliked": false,
+      "duration_ms": 180000,
+      "favorited": false,
+      "location": "/music/Example Artist/Example Album/02 Interlude.mp3",
+      "name": "Quiet Interlude",
+      "persistent_id": "A1B2C3D4E5F60002",
+      "rating": null,
+      "track_number": 2,
+      "year": 2020
+    },
+    {
+      "album": "Night Sessions",
+      "album_artist": "Second Ensemble",
+      "album_disliked": false,
+      "album_favorited": false,
+      "album_rating": 60,
+      "artist": "Second Ensemble",
+      "database_id": 103,
+      "disc_number": 1,
+      "disliked": true,
+      "duration_ms": 240000,
+      "favorited": false,
+      "location": "/music/Second Ensemble/Night Sessions/01 Drift.mp3",
+      "name": "Night Drift",
+      "persistent_id": "A1B2C3D4E5F60003",
+      "rating": null,
+      "track_number": 1,
+      "year": 2022
+    }
+  ]
+}

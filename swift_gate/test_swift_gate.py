@@ -2,10 +2,8 @@
 """Aggregator for swift_gate's grouped suites: bare-runnable, 100% branch.
 
 This file holds no tests of its own beyond its guards. The real suites live in the sibling
-``tests/`` directory, grouped by concern, because the suite outgrew the file-length bar and
-the standing rule is to DECOMPOSE it rather than compress it: squeezing a suite to fit a line
-cap trades reviewability for a mechanical measurement, which is the opposite of what the cap is
-for. ``tool_subdirs/tool_subdirs.md`` owns the convention; this file is the
+``tests/`` directory, grouped by concern so each file stays focused and readable.
+``tool_subdirs/tool_subdirs.md`` documents the convention; this file is the
 ``test_<folder>.py`` aggregator it requires.
 
 Entry point assumptions: run bare, or under a coverage runner started from this folder with
@@ -46,6 +44,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_redaction_bounds.py": 5,
     "test_redaction_shapes.py": 37,
     "test_scratch_base.py": 13,
+    "test_scratch_prune.py": 27,
     "test_scratch_trust.py": 14,
     "test_signing.py": 32,
     "test_signing_file.py": 16,

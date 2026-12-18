@@ -43,6 +43,11 @@ SYSTEM_TOOLS: Final[Mapping[str, str]] = MappingProxyType(
         "codesign": "/usr/bin/codesign",
         "sips": "/usr/bin/sips",
         "iconutil": "/usr/bin/iconutil",
+        # Not on PATH at all: LaunchServices' own registration tool.
+        "lsregister": (
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+            "LaunchServices.framework/Support/lsregister"
+        ),
     }
 )
 

@@ -11,7 +11,7 @@ import Testing
   let json =
     try JSONSerialization.jsonObject(with: Data(contentsOf: layoutURL)) as? [String: String]
   let layout = try #require(json)
-  #expect(layout.count == 12)
+  #expect(layout.count == 13)
   #expect(layout["version"] == Layout.version)
   #expect(layout["submission_client"] == Layout.submissionClient)
   #expect(layout["bundle_id"] == Layout.bundleID)
@@ -20,6 +20,7 @@ import Testing
   #expect(layout["app_name"] == Layout.appName)
   #expect(layout["executable"] == Layout.executable)
   #expect(layout["data_dir"] == Layout.dataDir)
+  #expect(layout["app_dir"] == Layout.appDir)
   #expect(layout["config_file"] == Layout.configFile)
   #expect(layout["token_file"] == Layout.tokenFile)
   #expect(layout["signing_config"] == Layout.signingConfig)
@@ -47,7 +48,8 @@ import Testing
   #expect(paths.logsDir.path == "\(data)/logs")
   #expect(paths.outLog.path == "\(data)/logs/out.log")
   #expect(paths.errLog.path == "\(data)/logs/err.log")
-  #expect(paths.appBundle.path == "\(data)/Listensmith Scrobbler.app")
+  #expect(paths.appDir.path == "/home-for-test/Applications")
+  #expect(paths.appBundle.path == "/home-for-test/Applications/Listensmith Scrobbler.app")
   #expect(paths.configFile.path == "/home-for-test/.config/listensmith/scrobbler.json")
   #expect(paths.signingConfig.path == "/home-for-test/.config/swift_gate/signing.toml")
   #expect(paths.launchAgentsDir.path == "/home-for-test/Library/LaunchAgents")

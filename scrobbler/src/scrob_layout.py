@@ -27,7 +27,14 @@ from typing import Final
 LAYOUT_FILE: Final = Path(__file__).resolve().parents[1] / "layout.json"
 #: The keys whose values are paths under the home a caller names.
 _PATH_KEYS: Final = frozenset(
-    {"data_dir", "config_file", "token_file", "signing_config", "launch_agents_dir"}
+    {
+        "data_dir",
+        "app_dir",
+        "config_file",
+        "token_file",
+        "signing_config",
+        "launch_agents_dir",
+    }
 )
 #: The keys whose values each name one file or folder inside a derived folder.
 _NAME_KEYS: Final = frozenset({"app_name", "launchd_label", "executable"})
@@ -53,7 +60,11 @@ class ScrobPaths:
     logs_dir: Path
     out_log: Path
     err_log: Path
+    #: The folder the installed app bundle lives in.
+    app_dir: Path
     app_bundle: Path
+    #: The earlier bundle path inside the data folder, before the move.
+    legacy_bundle: Path
     config_file: Path
     token_file: Path
     signing_config: Path
@@ -77,10 +88,15 @@ class Layout:
     token_file: str
     signing_config: str
     launch_agents_dir: str
+    #: The home-relative folder the app bundle installs into; None keeps it in the
+    #: data folder. An Applications folder is where macOS keeps an app record, and so
+    #: a Login Items row, for it.
+    app_dir: str | None = None
 
     def paths(self, home: Path) -> ScrobPaths:
         """Every path the scrobbler uses, derived under *home*."""
         data = home / self.data_dir
+        apps = home / self.app_dir if self.app_dir is not None else data
         state = data / "state"
         logs = data / "logs"
         agent_dir = home / self.launch_agents_dir
@@ -95,7 +111,9 @@ class Layout:
             logs_dir=logs,
             out_log=logs / "out.log",
             err_log=logs / "err.log",
-            app_bundle=data / self.app_name,
+            app_dir=apps,
+            app_bundle=apps / self.app_name,
+            legacy_bundle=data / self.app_name,
             config_file=home / self.config_file,
             token_file=home / self.token_file,
             signing_config=home / self.signing_config,
@@ -105,8 +123,17 @@ class Layout:
 
 
 def layout_keys() -> frozenset[str]:
-    """The keys a layout file must hold: `Layout`'s field names, exactly."""
+    """The keys a layout file may hold: `Layout`'s field names, exactly."""
     return frozenset(field.name for field in dataclasses.fields(Layout))
+
+
+def _required_keys() -> frozenset[str]:
+    """The keys a layout file must hold: `Layout`'s fields without a default."""
+    return frozenset(
+        field.name
+        for field in dataclasses.fields(Layout)
+        if field.default is dataclasses.MISSING
+    )
 
 
 def _read_object(path: Path) -> dict[str, object]:
@@ -123,12 +150,11 @@ def _read_object(path: Path) -> dict[str, object]:
 
 
 def _check_keys(document: dict[str, object]) -> None:
-    """Refuse a missing or an unknown key, naming every one."""
-    expected = layout_keys()
-    missing = sorted(expected - document.keys())
+    """Refuse a missing required key or an unknown key, naming every one."""
+    missing = sorted(_required_keys() - document.keys())
     if missing:
         raise LayoutError(f"the layout file is missing key(s): {', '.join(missing)}")
-    unknown = sorted(document.keys() - expected)
+    unknown = sorted(document.keys() - layout_keys())
     if unknown:
         raise LayoutError(f"the layout file has unknown key(s): {', '.join(unknown)}")
 

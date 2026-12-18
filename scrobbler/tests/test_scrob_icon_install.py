@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _scrob_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
+import app_icon  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 import scrob_bundle  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 from test_scrob_agent import AgentCase  # noqa: E402 - the suite's install helpers
 
@@ -25,6 +28,14 @@ _OLD_BYTES = b"the earlier install\n"
 
 class IconFailureTest(AgentCase):
     """A failed icon build is one build failure, before anything is swapped in."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(
+            app_icon, "build_icns", partial(app_icon.build_icns, use_prebuilt=False)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_a_failed_icon_build_keeps_the_old_app_and_names_the_tool(self) -> None:
         self.kit.install_app()

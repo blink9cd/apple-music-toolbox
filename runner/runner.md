@@ -64,7 +64,12 @@ Each refusal and failure is one `ERROR:` line on standard error.
 - A git checkout holding this tool. `build` and `install` ask git for the checkout's
   root (`git rev-parse --show-toplevel`, from this folder), because the allowlist's
   paths are relative to it; a copy outside every checkout is refused.
-- `build` and `install` need the Swift toolchain and `codesign`.
+- `build` and `install` need the Swift toolchain and `codesign`. They reuse the
+  pre-rendered `icon/AppIcon.icns` by default; Inkscape (on `PATH`, through `$INKSCAPE`,
+  or as `/Applications/Inkscape.app`, e.g. `brew install --cask inkscape`) is only needed
+  when `icon/AppIcon.icns` is absent or when regenerating it from edited SVGs (delete
+  `icon/AppIcon.icns` before `build`, or call `app_icon.build_icns(..., use_prebuilt=False)`;
+  see `signed_app`'s `signed_app.md`).
 - `build --sign` and `install` need a signing identity in the signing setting file
   `layout.json` names, outside every checkout (see *Signing*). The identity is never
   printed.
@@ -85,8 +90,8 @@ runner.py locate --python PATH --script PATH
 
 | Command | What it does |
 | --- | --- |
-| `build` | Builds the app bundle into `--out`, with the allowlist in its Info.plist; with `--sign`, signs it and verifies the signature |
-| `install` | Builds, signs and verifies in a staging folder, swaps the bundle into the data folder, records its signer, then checks that the app may control Music |
+| `build` | Builds the app bundle into `--out`, with the allowlist and `CFBundleIconFile` in its Info.plist and `AppIcon.icns` in the bundle's `Resources` folder (copied from `icon/AppIcon.icns` by default, or rendered from the SVGs in `icon/` when absent); with `--sign`, signs it and verifies the signature |
+| `install` | Builds, signs and verifies in a staging folder, swaps the bundle into `~/Applications` (`app_dir`), registers it with LaunchServices, records its signer, checks that the app may control Music, and retires an earlier copy in the data folder once nothing names it |
 | `uninstall` | Removes the bundle, and a grant-check agent a stopped install left. A job that starts through the runner then fails until it is reinstalled or the runner is |
 | `status` | Reports whether the app is installed and its signature verifies as the identity it was installed with, and lists what it may start |
 | `locate` | Prints the installed executable's absolute path on one line, for a job whose interpreter and script the installed allowlist holds |
@@ -111,7 +116,7 @@ the signing identity redacted.
 | `build` | Built | The build, the signature or its check failed | Refused: no signing setting, a bad allowlist, no git checkout, a bundle already in `--out` |
 | `install` | Installed, and the app may control Music | A step failed, or the grant check did not end in a grant | Refused: a linked worktree, no git checkout, no signing setting, a bad allowlist |
 | `uninstall` | Removed, or nothing was installed | launchd or the file system failed | Refused: an untrusted layout file |
-| `status` | Installed and trusted | The signer was never recorded or its record is unreadable or malformed, the signature fails, another identity signed the app, codesign cannot run, or the allowlist is unreadable | Not installed |
+| `status` | Installed and trusted, with no earlier copy left in the data folder | The signer was never recorded or its record is unreadable or malformed, the signature fails, another identity signed the app, codesign cannot run, the allowlist is unreadable, or an earlier copy remains in the data folder | Not installed |
 | `locate` | The path was printed | Not used, short of a file-system failure | Not installed, the signer record is missing, unreadable or malformed, codesign cannot run, the signature does not verify, another identity signed the app, the allowlist is unreadable, or a path is not in the allowlist |
 
 An untrusted `layout.json` is exit `2` from every command.
@@ -154,7 +159,7 @@ every other one.
 | Variable | Why the child keeps it |
 | --- | --- |
 | `HOME` | Every tool's configuration and state lives under it, and `$HOME/` paths in a job's settings expand against it |
-| `PATH` | A job finds git, node and npm by name; a job's installer bakes its `PATH` into the agent |
+| `PATH` | Pinned to `/usr/bin:/bin:/usr/sbin:/sbin` (caller-supplied `PATH` is dropped) so a local caller cannot shadow system tools such as `osascript` or `ps` under the runner's TCC grants |
 | `USER`, `LOGNAME` | Who the job runs as, which Python's `getpass` reads before it asks the account database; git and ssh ask the account database (`getpwuid`) and read neither |
 | `TMPDIR` | The user's private temporary folder, where one is set; without it, temporary files go to the shared `/tmp` |
 | `LANG` and every `LC_` variable | How tools encode and sort text; a job's agent sets none, so they matter to a run started by hand |
@@ -176,8 +181,10 @@ byte, so a value that is not UTF-8 arrives unchanged. The lists are `ChildEnviro
 in `app/Sources/RunnerCore/ChildEnvironment.swift`.
 
 A job's own variables, set in its agent, are dropped too unless the allowlist names
-them. A scheduled job here sets only `PATH`. To give a job another one, add its name to
-the allowlist, with its reason in the table above, and run `install` again.
+them. `PATH` is always replaced with `/usr/bin:/bin:/usr/sbin:/sbin`, and the runner passes
+`-s` to Python so a caller-supplied `HOME` cannot load user site-packages. To give a job
+another variable, add its name to the allowlist, with its reason in the table above, and
+run `install` again.
 
 ## The hardened runtime
 
@@ -284,15 +291,18 @@ For the person who installs it, once per Mac:
 
 What `install` does, in order:
 
-- It refuses a linked git worktree, an absent signing setting, and an allowlist that
-  does not hold this checkout's grant probe, before it builds anything.
+- It refuses a linked git worktree, an absent signing setting, an allowlist that
+  does not hold this checkout's grant probe, and an unsafe or cross-volume app folder
+  (`~/Applications`, from `layout.json`'s `app_dir`), before it builds anything. The app
+  folder is created when missing and never `chmod`ded.
 - It removes the staging folders an install whose process is gone left in the data
   folder (one it cannot remove is a warning), then builds, signs and verifies the new
   bundle in a staging folder of its own inside the data folder, and reads the new bundle's designated requirement there
   (`codesign -d -r-`), so a failed build, or a requirement codesign cannot state,
   leaves the installed app untouched.
-- It exchanges the new bundle and the old one in one atomic step, so an app is at the
-  installed path at every moment, and then removes the staging folder, which now holds
+- It exchanges the new bundle and the old one in `~/Applications` in one atomic step, so
+  an app is at the installed path at every moment, registers the bundle with
+  LaunchServices (`lsregister -f`), and then removes the staging folder, which now holds
   the old one. A failed exchange moves nothing. A staging folder it cannot remove is a
   warning: the new app is in place. A job running through the old app keeps running.
 - It records the new bundle's designated requirement as the app's signer, in the data
@@ -304,13 +314,22 @@ What `install` does, in order:
   none. Run `install` again.
 - It runs the grant check below, whose verdict is its exit code. The new bundle stays in
   place whatever the verdict.
+- Once the grant check succeeds, it checks for an earlier copy left in the data folder
+  from before the move into `~/Applications`. If that copy carries the runner's bundle
+  identifier and no LaunchAgent plist names a program inside it (and every agent plist
+  is readable), `install` unregisters and removes it. Because `auto_publish`'s agent
+  bakes the runner's executable path, the first `install` after the move normally keeps
+  the earlier copy and prints a `NOTE:` naming that agent; once `auto_publish` is
+  reinstalled to point at `~/Applications`, a second `install` of the runner (as
+  `status` also advises) retires the earlier copy.
 
 Run `install` again after any change to the app, to `allowlist.json`, to the
 interpreter's path, or to where the checkout lives. The app has no launchd agent of its
 own: each scheduled job's agent starts it.
 
-`uninstall` removes the bundle and a grant-check agent a stopped install left, and keeps
-the rest of the data folder. It changes no privacy setting.
+`uninstall` removes the bundle from `~/Applications`, unloads a grant-check agent a
+stopped install left, retires a free earlier copy in the data folder, and keeps the rest
+of the data folder. It changes no privacy setting.
 
 ### The grant check
 
@@ -342,9 +361,9 @@ and never left to a scheduled run.
 
 | Verdict | Exit | When |
 | --- | --- | --- |
-| `HEALTHY` | `0` | The bundle is there, its signature verifies as the identity it was installed with, and its allowlist can be read. The lines below name the app, the interpreter and each script it may start |
-| `NEEDS ATTENTION` | `1` | The signer was never recorded, or its record cannot be read or is malformed; another identity signed the app; the signature fails `codesign --verify --strict`; codesign could not run; or the allowlist is missing or malformed. One line says which |
-| `NOT INSTALLED` | `2` | There is no bundle in the data folder |
+| `HEALTHY` | `0` | The bundle is in `~/Applications`, its signature verifies as the identity it was installed with, its allowlist can be read, and no earlier copy remains in the data folder. The lines below name the app, the interpreter and each script it may start |
+| `NEEDS ATTENTION` | `1` | The signer was never recorded, or its record cannot be read or is malformed; another identity signed the app; the signature fails `codesign --verify --strict`; codesign could not run; the allowlist is missing or malformed; or an earlier copy remains in the data folder. One line per reason says which |
+| `NOT INSTALLED` | `2` | There is no bundle at `~/Applications/Apple Music Toolbox Runner.app` |
 
 Both `status` and `locate` read the signer record first, then run
 `codesign --verify --strict --verbose=2 -R=<the recorded requirement>` on the bundle,
@@ -388,6 +407,7 @@ either way, so its last line is the measurement.
 | The installed app predates the hardened runtime, and `install` runs again | The same as a rebuild: the designated requirement is unchanged (measured), so the permission should stand. The grant check reports whether it does, and a `Denied` with no prompt could mean the entitlement is missing or not enough. If a scheduled job also needs another TCC permission (such as iCloud Drive access), be at the Mac for that `install` and confirm it with a supervised run of the job, since the grant check proves Music only |
 | The signing identity changed | Be at the Mac for `install`: macOS should read the app as a new one, and the grant check then raises the prompt again. `install` does not compare the new identity with the installed bundle's, so the prompt is how the change shows |
 | The permission was switched off in System Settings, or the prompt was denied | Allow Music under System Settings > Privacy & Security > Automation > Apple Music Toolbox Runner. Until then macOS refuses every Apple event a job sends through the app (osascript error `-1743`), and `install`'s grant check says so |
+| The app moved from the data folder into `~/Applications` | The runner holds both Music Automation and iCloud Drive grants. Run the first `install` and the first job run after the move supervised: `install`'s grant check tests Music, and a renewed prompt for either Music or iCloud Drive is yours to answer |
 | The app was uninstalled and installed again | The same as a rebuild. `uninstall` itself changes no privacy setting |
 
 ## Starting a job through it
@@ -412,7 +432,8 @@ the bundle moved needs installing again.
 | `layout.json` | The app's names, version and home-relative paths |
 | `allowlist.json` | The scripts the app may start |
 | `entitlements.plist` | The entitlements the app is signed with (see *The hardened runtime*) |
-| `<data>/Apple Music Toolbox Runner.app` | The installed bundle; `<data>` is the `data_dir` folder `layout.json` names, under the home folder |
+| `icon/` | The committed app icon drawings (`app-icon.svg`, and `app-icon-small.svg` for the smallest sizes) and the pre-rendered `AppIcon.icns`. `build` and `install` copy `AppIcon.icns` into the bundle's `Resources` folder by default, and render from the SVGs via Inkscape, `sips`, and `iconutil` in `<data>/.scratch` only when `AppIcon.icns` is absent or regenerated |
+| `<app_dir>/Apple Music Toolbox Runner.app` | The installed bundle; `<app_dir>` is `Applications` (`~/Applications`, from `layout.json`'s `app_dir`), where macOS keeps an app record and Login Items row for it. Everything else stays under `<data>` (`data_dir` in `layout.json`, under the home folder) |
 | `<data>/signer_requirement.txt` | The designated requirement of the bundle `install` last signed, on one line, mode `0600`; `status` and `locate` demand it. It names the signing certificate, so it is never printed, and `uninstall` leaves it |
 | `<data>/grant/result.json` | The last grant check's result |
 | `<data>/logs/grant.err.log` | What the grant check's run wrote to standard error |

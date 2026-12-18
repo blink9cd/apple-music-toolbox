@@ -89,17 +89,25 @@ struct PlantedPython {
   }
 
   /// `runThroughRunner(script:environment:)` with each entry as the raw bytes `environ`
-  /// holds, which need not be UTF-8.
+  /// holds, which need not be UTF-8. Spawns `Self.python` (because `Supervisor` passes
+  /// `-s`, which isolates Python user site-packages) with a tiny trampoline that execs
+  /// `/bin/sh` on `script`.
   static func runThroughRunner(
     script: String, rawEnvironment environment: [[UInt8]]
   ) -> (Int32, [String]) {
+    let trampoline = URL(fileURLWithPath: script).deletingLastPathComponent()
+      .appendingPathComponent("exec-\(UUID().uuidString).py")
+    let source = "import os, sys\nos.execv('/bin/sh', ['/bin/sh', sys.argv[1]])\n"
+    try? Self.write(source, to: trampoline)
+    defer { try? FileManager.default.removeItem(at: trampoline) }
     let spawner = PosixSpawner()
     defer { spawner.forwarder.disarm() }
     var reported: [String] = []
     let code = Supervisor.run(
       Launch(
-        arguments: ["--python", "/bin/sh", "--script", script, "--"], environment: environment),
-      allowlist: { Allowlist(python: "/bin/sh", scripts: [script]) },
+        arguments: ["--python", Self.python, "--script", trampoline.path, "--", script],
+        environment: environment),
+      allowlist: { Allowlist(python: Self.python, scripts: [trampoline.path]) },
       selfCheck: { true }, spawner: spawner, report: { reported.append($0) })
     return (code, reported)
   }

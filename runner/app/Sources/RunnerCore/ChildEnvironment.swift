@@ -9,9 +9,12 @@ public enum ChildEnvironment {
   /// The names passed through. Each is one a scheduled job reads, or one launchd sets for
   /// every agent that a tool the job starts reads; `runner.md` gives each one's reason.
   static let allowedNames: Set<String> = [
-    "HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "SSH_AUTH_SOCK",
+    "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SSH_AUTH_SOCK",
     "__CF_USER_TEXT_ENCODING",
   ]
+  /// Fixed `PATH` handed to every child. Caller-supplied `PATH` is dropped so a local caller
+  /// cannot shadow system tools (such as `osascript` or `ps`) under the runner's TCC grants.
+  static let pinnedPath = Array("PATH=/usr/bin:/bin:/usr/sbin:/sbin".utf8)
   /// Prefixes whose every name passes: the locale categories, which name text conventions.
   static let allowedPrefixes = ["LC_"]
   /// Never passed, whatever the lists above hold: every `PYTHON` variable (`PYTHONPATH`,
@@ -26,11 +29,11 @@ public enum ChildEnvironment {
   static let equalsSign = UInt8(ascii: "=")
 
   /// The entries of `entries`, each `NAME=value` as the raw bytes `environ` holds, that
-  /// the child receives, in their order and unchanged: only the name is read, so a value
-  /// that is not UTF-8 passes byte for byte. An entry with no `=`, an empty name, or a name
-  /// that is not ASCII is dropped.
+  /// the child receives, in their order and unchanged, followed by the pinned `PATH`: only
+  /// the name is read, so a value that is not UTF-8 passes byte for byte. An entry with no
+  /// `=`, an empty name, or a name that is not ASCII is dropped.
   public static func scrub(_ entries: [[UInt8]]) -> [[UInt8]] {
-    entries.filter { entry in name(of: entry).map { passes($0) } ?? false }
+    entries.filter { entry in name(of: entry).map { passes($0) } ?? false } + [pinnedPath]
   }
 
   /// The name in `entry`, the bytes before its first `=`, as text; nil with no `=`, no

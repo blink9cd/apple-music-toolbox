@@ -21,6 +21,8 @@ public enum Layout {
   public static let executable = "scrobbler"
   /// The data folder, relative to the home folder, the `data_dir` key.
   public static let dataDir = "Library/Application Support/listensmith/scrobbler"
+  /// The app folder, relative to the home folder, the `app_dir` key.
+  public static let appDir = "Applications"
   /// The config file, relative to the home folder, the `config_file` key.
   public static let configFile = ".config/listensmith/scrobbler.json"
   /// The store's token file, relative to the home folder, the `token_file` key.
@@ -36,7 +38,7 @@ public enum Layout {
 /// The home is always given, never looked up here, so a test passes a folder of its own
 /// and nothing reaches the real one.
 public struct ScrobblerPaths: Equatable, Sendable {
-  /// The data folder: the queue, the refused records, the state, the logs and the app.
+  /// The data folder: the queue, the refused records, the state and the logs.
   public let dataDir: URL
   /// Records waiting to be sent.
   public let queueDir: URL
@@ -56,6 +58,8 @@ public struct ScrobblerPaths: Equatable, Sendable {
   public let outLog: URL
   /// The launch agent's standard error.
   public let errLog: URL
+  /// The folder the installed app bundle lives in.
+  public let appDir: URL
   /// The installed app bundle.
   public let appBundle: URL
   /// The scrobbler's config file.
@@ -81,7 +85,8 @@ public struct ScrobblerPaths: Equatable, Sendable {
     logsDir = dataDir.appendingPathComponent("logs", isDirectory: true)
     outLog = logsDir.appendingPathComponent("out.log")
     errLog = logsDir.appendingPathComponent("err.log")
-    appBundle = dataDir.appendingPathComponent(Layout.appName, isDirectory: true)
+    appDir = home.appendingPathComponent(Layout.appDir, isDirectory: true)
+    appBundle = appDir.appendingPathComponent(Layout.appName, isDirectory: true)
     configFile = home.appendingPathComponent(Layout.configFile)
     tokenFile = home.appendingPathComponent(Layout.tokenFile)
     signingConfig = home.appendingPathComponent(Layout.signingConfig)

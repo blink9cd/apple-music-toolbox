@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#272b33"/>
+      <stop offset="1" stop-color="#111318"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eb2643"/>
+      <stop offset="1" stop-color="#940c24"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff4563"/>
+      <stop offset="1" stop-color="#c91634"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1f5f9"/>
+      <stop offset="1" stop-color="#7f8b9c"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+      <feOffset dy="12"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.45"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#bg)"/>
+  <rect x="98" y="98" width="828" height="828" rx="186" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="4"/>
+  <g filter="url(#shadow)">
+    <path d="M388 328 V268 Q388 228 428 228 H596 Q636 228 636 268 V328" fill="none" stroke="url(#steel)" stroke-width="34" stroke-linecap="round"/>
+    <rect x="200" y="324" width="624" height="456" rx="54" fill="url(#box)"/>
+    <path d="M200 378 Q200 324 254 324 H770 Q824 324 824 378 V438 H200 Z" fill="url(#lid)"/>
+    <rect x="256" y="352" width="512" height="10" rx="5" fill="#ffffff" fill-opacity="0.22"/>
+    <rect x="256" y="376" width="512" height="10" rx="5" fill="#ffffff" fill-opacity="0.16"/>
+    <rect x="200" y="434" width="624" height="16" fill="#590514" fill-opacity="0.55"/>
+    <rect x="282" y="410" width="58" height="64" rx="12" fill="url(#steel)"/>
+    <rect x="684" y="410" width="58" height="64" rx="12" fill="url(#steel)"/>
+    <g fill="#ffffff">
+      <polygon points="444,520 602,490 602,530 444,560"/>
+      <rect x="444" y="522" width="30" height="160" rx="6"/>
+      <rect x="572" y="492" width="30" height="160" rx="6"/>
+      <ellipse cx="430" cy="684" rx="42" ry="32" transform="rotate(-20 430 684)"/>
+      <ellipse cx="558" cy="654" rx="42" ry="32" transform="rotate(-20 558 654)"/>
+    </g>
+  </g>
+</svg>

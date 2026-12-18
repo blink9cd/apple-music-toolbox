@@ -5,8 +5,9 @@ scratch folder a caller has already made private (never into the checkout, like
 swift_gate's builds, and never under a shared temporary folder where another user could swap the
 product before it is signed), and asks SwiftPM where it put the product rather than
 assuming the layout. `assemble` lays out ``<out>/<app name>/Contents/{MacOS/<executable>,
-Info.plist}`` from the built executable and the property list `info_plist` writes, and
-copies any resources a caller names (an icon, say) into ``Contents/Resources/``.
+Info.plist}`` from the built executable and the property list `info_plist` writes
+(app_plist's, re-exported here), and copies any resources a caller names (an icon, say)
+into ``Contents/Resources/``.
 `sign_bundle` signs the bundle and verifies the signature strictly, refusing first an
 output folder that is not a secure path (one another user, or anything above it, could
 change), then signing at the resolved path that check judged; a caller may opt in to
@@ -29,7 +30,6 @@ the shared libraries on `sys.path`. Every tool runs from the entry script's fold
 from __future__ import annotations
 
 import os
-import plistlib
 import re
 import shutil
 import stat
@@ -43,14 +43,17 @@ from typing import Final, Protocol
 import swgate_signing
 from app_host import Host
 
+# Re-exported: info_plist and its floor moved to app_plist, and every caller that reaches
+# them here keeps working unchanged.
+from app_plist import MINIMUM_SYSTEM as MINIMUM_SYSTEM
+from app_plist import info_plist as info_plist
+
 #: The bound on one swift build: a cold release build of a package takes minutes.
 SWIFT_TIMEOUT_S: Final = 900.0
 #: The bound on one codesign call.
 CODESIGN_TIMEOUT_S: Final = 60.0
 #: The bound on one git call: swift_gate's, so a slow git refuses neither tool alone.
 GIT_TIMEOUT_S: Final = swgate_signing.GIT_TIMEOUT_SECONDS
-#: The oldest macOS an app runs on; must equal the package's platform floor (macos_floor).
-MINIMUM_SYSTEM: Final = "14.0"
 #: The bundle's executable folder and its property list, inside `Contents/`.
 _CONTENTS: Final = "Contents"
 _MACOS: Final = "MacOS"
@@ -68,9 +71,7 @@ _DESIGNATED: Final = re.compile(r"^(?:# )?designated => (.*)$")
 _SHARED_WRITE: Final = stat.S_IWGRP | stat.S_IWOTH
 #: root's user id: a folder of root's is as safe to sign under as one of the user's.
 _ROOT_UID: Final = 0
-#: No extra Info.plist keys: read-only, so the shared default can never be changed.
-_NO_EXTRA: Final[Mapping[str, object]] = MappingProxyType({})
-#: No resources: read-only for the same reason.
+#: No resources: read-only, so the shared default can never be changed.
 _NO_RESOURCES: Final[Mapping[str, Path]] = MappingProxyType({})
 
 
@@ -112,40 +113,6 @@ class BundleSpec(Protocol):
 def bundle_executable(bundle: Path, bundle_info: BundleSpec) -> Path:
     """The executable inside `bundle`."""
     return bundle / _CONTENTS / _MACOS / bundle_info.executable
-
-
-def info_plist(
-    bundle_info: BundleSpec,
-    *,
-    automation_prompt: str | None = None,
-    extra: Mapping[str, object] = _NO_EXTRA,
-) -> bytes:
-    """The bundle's Info.plist: its names, its version, the Automation prompt, and `extra`.
-
-    With no `automation_prompt` the bundle states no `NSAppleEventsUsageDescription`, as
-    suits an app that sends no Apple events. `extra` is merged last, so a key it holds
-    replaces the one built here.
-    """
-    prompt = (
-        {}
-        if automation_prompt is None
-        else {"NSAppleEventsUsageDescription": automation_prompt}
-    )
-    return plistlib.dumps(
-        {
-            "CFBundleIdentifier": bundle_info.bundle_id,
-            "CFBundleName": bundle_info.display_name,
-            "CFBundleDisplayName": bundle_info.display_name,
-            "CFBundleExecutable": bundle_info.executable,
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": bundle_info.version,
-            "CFBundleVersion": bundle_info.version,
-            "LSMinimumSystemVersion": MINIMUM_SYSTEM,
-            "LSUIElement": True,
-            **prompt,
-            **extra,
-        }
-    )
 
 
 def _run(

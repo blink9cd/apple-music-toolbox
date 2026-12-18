@@ -103,7 +103,7 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   #expect(status.count == 17)
 }
 
-// Listensmith item 31: `install` confirms a start from `status.json`, and a start whose
+// `install` confirms a start from `status.json`, and a start whose
 // first write waited on asking Music (the running checks, the permission request) missed
 // its deadline. So the start is on disk before the bridge hears anything.
 @MainActor @Test func theFirstStatusIsWrittenBeforeMusicIsAskedAnything() throws {

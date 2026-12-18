@@ -1,10 +1,13 @@
 """Turn one SVG into a macOS app icon (.icns), locally.
 
-Inkscape renders the SVG once at `RENDER_PX` pixels, and the optional small SVG once
+By default `build_icns` (`use_prebuilt=True`) copies a sibling `AppIcon.icns` directly
+without invoking Inkscape, `sips`, or `iconutil`. Otherwise, Inkscape renders the SVG once at `RENDER_PX` pixels, and the optional small SVG once
 more; macOS's own `sips` resizes the small render to the images of `SMALL_MAX_PX` pixels
 or fewer and the main one to the rest; `iconutil` packs the iconset. Without a small SVG
-the main render feeds every size. Nothing leaves the machine. `sips` and `iconutil` run
-by absolute path (app_host's `SYSTEM_TOOLS`), so a copy earlier on ``PATH`` is never run.
+the main render feeds every size. Nothing leaves the machine. `render_png` is the
+Inkscape step alone, at a side the caller names, for an image that is not an app icon.
+`sips` and `iconutil` run by absolute path (app_host's `SYSTEM_TOOLS`), so a copy
+earlier on ``PATH`` is never run.
 
 Inkscape is found by inkscape_locate (its ``INKSCAPE`` override, then ``PATH``, then the
 standard app bundle), so one override steers every tool that renders an SVG.
@@ -21,6 +24,7 @@ arranges.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -86,30 +90,63 @@ def _step(run: RunFn, argv: Sequence[str], output: Path) -> None:
         raise BuildFailed(f"{tool} failed: it wrote no {output}")
 
 
-def _render(run: RunFn, svg: Path, png: Path) -> None:
-    """Render `svg` once at the iconset's largest size into `png`."""
+def render_png(svg: Path, png: Path, *, side: int, run: RunFn) -> Path:
+    """Render `svg` once into `png`, `side` pixels square; `png`.
+
+    One Inkscape step through `run`, bounded and confirmed as every step is: BuildFailed
+    naming Inkscape when it fails, cannot run, times out, or writes nothing. For an
+    image that is not an app icon, such as a menu's own small picture.
+    """
     _step(
         run,
         [
             inkscape(),
             str(svg),
             "--export-type=png",
-            f"--export-width={RENDER_PX}",
-            f"--export-height={RENDER_PX}",
+            f"--export-width={side}",
+            f"--export-height={side}",
             f"--export-filename={png}",
         ],
         png,
     )
+    return png
+
+
+def _render(run: RunFn, svg: Path, png: Path) -> None:
+    """Render `svg` once at the iconset's largest size into `png`."""
+    render_png(svg, png, side=RENDER_PX, run=run)
 
 
 def build_icns(
-    svg: Path, out_dir: Path, *, run: RunFn, small_svg: Path | None = None
+    svg: Path,
+    out_dir: Path,
+    *,
+    run: RunFn,
+    small_svg: Path | None = None,
+    use_prebuilt: bool = True,
 ) -> Path:
     """`out_dir`/AppIcon.icns from `svg`, its smallest images from `small_svg` if given.
+
+    When `use_prebuilt` is true and a sibling `AppIcon.icns` exists beside `svg`, it is
+    copied directly without invoking Inkscape, `sips`, or `iconutil`. A symlink or an
+    unreadable/unwritable copy raises `BuildFailed`. Pass `use_prebuilt=False` to force a
+    fresh render from the SVG(s).
 
     Raises BuildFailed naming the step that failed.
     """
     icns = out_dir / ICNS_NAME
+    prebuilt = svg.with_name(ICNS_NAME)
+    if use_prebuilt:
+        if prebuilt.is_symlink():
+            raise BuildFailed(f"copy {ICNS_NAME} failed: {prebuilt} is a symlink")
+        if prebuilt.is_file():
+            try:
+                if prebuilt.resolve() != icns.resolve():
+                    icns.unlink(missing_ok=True)
+                    shutil.copyfile(prebuilt, icns)
+            except OSError as error:
+                raise BuildFailed(f"copy {ICNS_NAME} failed: {error}") from error
+            return icns
     # Removed first, so an icon an earlier build left cannot pass for this one's.
     icns.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=out_dir) as work:

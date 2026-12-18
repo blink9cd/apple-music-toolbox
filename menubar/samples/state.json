@@ -1,0 +1,131 @@
+{
+  "format": 1,
+  "generated_at": "2026-12-13T16:00:00Z",
+  "jobs": [
+    {
+      "details": {
+        "automation_asked_at": null,
+        "automation_denied": false,
+        "heartbeat_at": "2026-12-13T15:59:45Z",
+        "last_queued_at": "2026-12-13T15:48:10Z",
+        "last_send_error": null,
+        "last_sent_at": "2026-12-13T15:48:12Z",
+        "music_running": true,
+        "now_playing": {
+          "artist_name": "Example Artist",
+          "release_name": "Example Album",
+          "track_name": "Example Track"
+        },
+        "oldest_queued_at": null,
+        "playing": true,
+        "queue_backlog": 0,
+        "refused_count": 0,
+        "rows": [
+          [
+            "agent",
+            "loaded"
+          ],
+          [
+            "app",
+            "signed"
+          ],
+          [
+            "backlog",
+            "0"
+          ],
+          [
+            "refused",
+            "0"
+          ]
+        ],
+        "started_at": "2026-12-13T08:00:00Z",
+        "unrecordable_count": 0
+      },
+      "id": "scrobbler",
+      "installed": true,
+      "kind": "daemon",
+      "label": "local.listensmith.scrobbler",
+      "last_activity_at": "2026-12-13T15:59:45Z",
+      "log_path": "~/Library/Application Support/listensmith/scrobbler/logs/err.log",
+      "reasons": [],
+      "schedule": null,
+      "summary": "Healthy: playing, queue empty",
+      "title": "Scrobbler",
+      "verdict": "healthy"
+    },
+    {
+      "details": {
+        "keep": 30,
+        "latest_age_days": 0,
+        "latest_date": "2026-12-13",
+        "max_age_days": 7,
+        "output_dir": "~/Backups/music-curation",
+        "recent_snapshots": [
+          {
+            "date": "2026-12-13",
+            "filename": "music-curation-2026-12-13.json",
+            "size_bytes": 18432
+          },
+          {
+            "date": "2026-12-12",
+            "filename": "music-curation-2026-12-12.json",
+            "size_bytes": 18210
+          }
+        ],
+        "summary": {
+          "library_tracks_scanned": 500,
+          "playlists_exported": 8,
+          "tracks_exported": 120
+        }
+      },
+      "id": "curation_export",
+      "installed": true,
+      "kind": "scheduled",
+      "label": "local.music-curation-export.daily",
+      "last_activity_at": "2026-12-13T07:00:12Z",
+      "log_path": null,
+      "reasons": [],
+      "schedule": {
+        "hour": 7,
+        "minute": 0
+      },
+      "summary": "ok: latest snapshot 2026-12-13 (0d old, max 7d)",
+      "title": "Curation Export",
+      "verdict": "healthy"
+    },
+    {
+      "details": {
+        "checked_at": "2026-12-13T07:30:10Z",
+        "max_backup_age_days": 7,
+        "max_status_age_days": 2,
+        "paths": [
+          "~/Music/Library"
+        ],
+        "recorded_exit_code": 1,
+        "recorded_line": "1 offloaded file detected"
+      },
+      "id": "backup_check",
+      "installed": true,
+      "kind": "scheduled",
+      "label": "local.music-backup-check.daily",
+      "last_activity_at": "2026-12-13T07:30:10Z",
+      "log_path": null,
+      "reasons": [
+        "1 offloaded file detected"
+      ],
+      "schedule": {
+        "hour": 7,
+        "minute": 30
+      },
+      "summary": "1 offloaded file detected",
+      "title": "Backup Check",
+      "verdict": "attention"
+    }
+  ],
+  "runner": {
+    "app_path": "~/Applications/Apple Music Toolbox Runner.app",
+    "healthy": true,
+    "installed": true,
+    "summary": "Runner signed and ready"
+  }
+}

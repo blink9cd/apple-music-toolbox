@@ -28,6 +28,7 @@ _KEYS = frozenset(
         "app_name",
         "executable",
         "data_dir",
+        "app_dir",
         "config_file",
         "token_file",
         "signing_config",
@@ -37,6 +38,7 @@ _KEYS = frozenset(
 #: The keys whose values are home-relative paths.
 _PATH_KEYS = (
     "data_dir",
+    "app_dir",
     "config_file",
     "token_file",
     "signing_config",
@@ -97,6 +99,15 @@ class LoadLayoutTest(LayoutCase):
         layout = scrob_layout.load_layout()
         self.assertEqual(layout.app_name, f"{layout.display_name}.app")
 
+    def test_the_committed_layout_names_applications(self) -> None:
+        self.assertEqual(scrob_layout.load_layout().app_dir, "Applications")
+
+    def test_app_dir_is_optional_and_defaults_to_none(self) -> None:
+        document = _real_document()
+        del document["app_dir"]
+        layout = scrob_layout.load_layout(self.write_layout(document))
+        self.assertIsNone(layout.app_dir)
+
     def test_no_value_is_absolute(self) -> None:
         for key, value in _real_document().items():
             with self.subTest(key=key):
@@ -127,8 +138,10 @@ class RefusalTest(LayoutCase):
                 self.assert_refused(self.write_layout(document), key, "relative")
 
     def test_a_home_shorthand_path_value_is_named(self) -> None:
-        document = {**_real_document(), "data_dir": "~/data"}
-        self.assert_refused(self.write_layout(document), "data_dir", "relative")
+        for key in ("data_dir", "app_dir"):
+            with self.subTest(key=key):
+                document = {**_real_document(), key: "~/data"}
+                self.assert_refused(self.write_layout(document), key, "relative")
 
     def test_a_name_holding_a_slash_is_named(self) -> None:
         for key in _NAME_KEYS:
@@ -185,7 +198,9 @@ class PathsTest(LayoutCase):
             with self.subTest(path=name):
                 self.assertTrue(path.is_relative_to(home), path)
 
-    def test_the_data_folder_holds_queue_refused_state_logs_and_the_app(self) -> None:
+    def test_the_data_folder_holds_queue_refused_state_logs_and_legacy_bundle(
+        self,
+    ) -> None:
         home = self.scratch / "home"
         layout = scrob_layout.load_layout()
         paths = layout.paths(home)
@@ -200,7 +215,20 @@ class PathsTest(LayoutCase):
         self.assertEqual(paths.logs_dir, data / "logs")
         self.assertEqual(paths.out_log, data / "logs" / "out.log")
         self.assertEqual(paths.err_log, data / "logs" / "err.log")
+        self.assertEqual(paths.app_dir, home / "Applications")
+        self.assertEqual(paths.app_bundle, home / "Applications" / layout.app_name)
+        self.assertEqual(paths.legacy_bundle, data / layout.app_name)
+
+    def test_without_app_dir_both_bundle_paths_sit_in_the_data_folder(self) -> None:
+        home = self.scratch / "home"
+        document = _real_document()
+        del document["app_dir"]
+        layout = scrob_layout.load_layout(self.write_layout(document))
+        paths = layout.paths(home)
+        data = home / layout.data_dir
+        self.assertEqual(paths.app_dir, data)
         self.assertEqual(paths.app_bundle, data / layout.app_name)
+        self.assertEqual(paths.legacy_bundle, data / layout.app_name)
 
     def test_the_config_token_signing_and_agent_paths(self) -> None:
         home = self.scratch / "home"

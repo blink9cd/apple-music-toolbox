@@ -12,6 +12,8 @@ Builds go to a scratch dir under the system temp dir, never into the checkout, a
 base is made the user's alone; a ``--scratch-path`` base is judged as found instead,
 never chmodded, and a link there is refused rather than followed. Either base's parent must
 be the user's or root's, and the package's dir is made through the judged base's descriptor.
+Each package's dir records its package's path, and a run prunes the sibling dirs whose
+recorded package is gone (``src/swgate_prune.py``), so deleted worktrees leave no build.
 
 Findings are reported as ``CODE path:line: message`` (``CODE path: message`` for a
 file- or package-level finding):

@@ -1,25 +1,18 @@
 """`status`: the scrobbler's health as rows and reasons, and the session-start lines.
 
-`gather_status` checks, in order: the agent's plist (absent is "not installed", exit 2,
-and nothing else is asked), the agent's state in launchd, the installed app and its
-signature, and the app's own `status.json`. Each check adds rows and, when something is
-wrong, a reason: "needs attention" (exit 1) for something a person should act on, or
-"cannot judge" (exit 2, which outranks it) when a check could not get an answer.
+`gather_status` checks: the agent's plist (absent is "not installed", exit 2), the
+agent's launchd state, the installed app and its signature, any legacy copy left in the
+data folder, and the app's `status.json`. Each check adds rows and, when wrong, a reason:
+"needs attention" (exit 1), or "cannot judge" (exit 2, which outranks it).
 
-`status.json` is the app's report of itself, rewritten every heartbeat: Unix seconds for
-every time, null when unknown. A file that is missing, a symbolic link or anything else
-not a regular file, larger than `STATUS_MAX_BYTES`, not JSON (a number JSON cannot
-hold, such as Infinity or NaN, and nesting too deep to parse, included), not an object,
-of another format, or holding a field of the wrong type or a time that is not finite
-needs attention and is not read further. The file is opened without blocking and
-without following a symbolic link, so a FIFO planted in its place is refused rather
-than waited on, and a link is refused rather than followed. Every string it holds is
-shown only as `shown_text`: cut to
-`SHOWN_TEXT_MAX` characters, with every character that does not print replaced, so the
-app's text can neither forge a second line nor reach the terminal as a control. Of a readable one, attention goes to: a heartbeat older than 90 s, denied
-Automation, a request for Automation that has waited longer than `PROMPT_LIMIT_S` (the
-optional `automation_asked_at`; a file without the key has no request; withheld when the heartbeat reason is given), any refused play, a last send error a retry cannot cure (the token refused or
-unreadable, the config refused, the queue folder unreadable or unwritable), and a queued play older than an hour.
+`status.json` is rewritten every heartbeat (Unix seconds, null when unknown). A file that
+is missing, not a regular file (opened without blocking or following symlinks), over
+`STATUS_MAX_BYTES`, not JSON (Infinity, NaN, or too deeply nested), not an object, another
+format, or holding a wrong type or non-finite time needs attention. Every string is passed
+through `shown_text` (capped at `SHOWN_TEXT_MAX`, unprintables replaced). Attention also
+goes to: heartbeat > 90 s, denied Automation, a pending `automation_asked_at` >
+`PROMPT_LIMIT_S` (unless heartbeat is stale), refused plays, unrecoverable send errors,
+and a queued play > 1 hour old.
 
 `session_lines` is the session-start hook's view: nothing when the plist is absent, one
 line per reason otherwise with the home folder written as `$HOME`, and one line naming
@@ -45,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+import app_location
 import launchd_agent
 import scrob_bundle
 from scrob_host import Host
@@ -462,6 +456,13 @@ def gather_status(
     host = budgeted(host, Budget(host.clock, budget_s))
     check_agent(found, host, layout)
     check_app(found, host, layout, paths)
+    if paths.legacy_bundle != paths.app_bundle:
+        plists = app_location.agent_plists(paths.launch_agents_dir)
+        legacy = app_location.legacy_reason(
+            paths.legacy_bundle, layout.bundle_id, plists
+        )
+        if legacy is not None:
+            found.attention(legacy)
     check_app_status(found, host, paths)
     return found.report()
 

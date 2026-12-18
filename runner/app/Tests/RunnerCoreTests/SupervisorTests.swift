@@ -17,7 +17,7 @@ func goodList() -> Allowlist? {
     allowlist: { Allowlist(python: "/v/p", scripts: ["/r/a.py"]) },
     selfCheck: { true }, spawner: fake, report: { _ in })
   #expect(code == 3)
-  #expect(fake.spawned == [["/v/p", "/r/a.py", "x"]])
+  #expect(fake.spawned == [["/v/p", "-s", "/r/a.py", "x"]])
 }
 
 @Test func waitsOnThePidItSpawnedAndReportsNothingOnSuccess() {
@@ -126,7 +126,8 @@ func goodList() -> Allowlist? {
       ])),
     allowlist: goodList, selfCheck: { true }, spawner: fake, report: { _ in })
   #expect(code == 0)
-  #expect(fake.environments == [bytes(["HOME=/h", "PATH=/p"])])
+  #expect(
+    fake.environments == [bytes(["HOME=/h", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"])])
 }
 
 @Test func eachRefusalExitsTwoAndOnlyASpawnFailureExitsOne() {

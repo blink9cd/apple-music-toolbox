@@ -5,6 +5,7 @@ Every tool and launchd are fakes from `_run_fixtures`, under a temporary home.
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 import unittest
 from pathlib import Path
@@ -64,6 +65,32 @@ class UninstallTest(unittest.TestCase):
         with self.assertRaises(launchd_agent.LaunchdError):
             self.uninstall()
         self.assertTrue(self.kit.paths.app_bundle.exists())
+
+    def test_a_free_legacy_copy_is_retired_along_with_the_installed_bundle(
+        self,
+    ) -> None:
+        self.kit.install_app()
+        legacy = self.kit.install_legacy()
+        self.assertEqual(self.uninstall(), 0)
+        self.assertFalse(self.kit.paths.app_bundle.exists())
+        self.assertFalse(legacy.exists())
+        self.assertIn(f"retired the earlier copy at {legacy}", self.kit.out.getvalue())
+
+    def test_a_free_legacy_copy_alone_is_retired(self) -> None:
+        legacy = self.kit.install_legacy()
+        self.assertEqual(self.uninstall(), 0)
+        self.assertFalse(legacy.exists())
+        out = self.kit.out.getvalue()
+        self.assertIn(f"retired the earlier copy at {legacy}", out)
+        self.assertNotIn("nothing was removed", out)
+
+    def test_a_layout_without_app_dir_removes_from_the_data_folder(self) -> None:
+        layout = dataclasses.replace(self.kit.layout, app_dir=None)
+        paths = layout.paths(self.kit.home)
+        paths.app_bundle.mkdir(parents=True)
+        self.assertEqual(run_install.uninstall(self.kit.host, layout), 0)
+        self.assertFalse(paths.app_bundle.exists())
+        self.assertEqual(self.kit.log, ["bootout"])
 
 
 if __name__ == "__main__":

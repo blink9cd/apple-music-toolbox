@@ -125,6 +125,7 @@ class Kit(HostKit):
         executable = self.paths.app_bundle / "Contents" / "MacOS" / "scrobbler"
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_bytes(BUILT_BYTES)
+        self.paths.data_dir.mkdir(parents=True, exist_ok=True)
         self.paths.launch_agent_plist.parent.mkdir(parents=True, exist_ok=True)
         self.paths.launch_agent_plist.write_bytes(b"invented plist")
         self.launchd.loaded.add(self.layout.launchd_label)
@@ -146,5 +147,7 @@ def make_kit(test: unittest.TestCase) -> Kit:
     kit = Kit(**shared, layout=layout, paths=layout.paths(base.home))
     # inkscape, sips and iconutil are answered here, so no test renders anything real.
     kit.icon_tools = IconTools(kit.host.run)
-    kit.host = dataclasses.replace(kit.host, run=kit.icon_tools.run)
+    kit.host = dataclasses.replace(
+        kit.host, uid=base.home.lstat().st_uid, run=kit.icon_tools.run
+    )
     return kit

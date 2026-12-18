@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#272b33"/>
+      <stop offset="1" stop-color="#111318"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff3b5c"/>
+      <stop offset="1" stop-color="#a80e29"/>
+    </linearGradient>
+  </defs>
+  <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#bg)"/>
+  <path d="M388 326 V266 Q388 220 434 220 H590 Q636 220 636 266 V326" fill="none" stroke="#e2e8f0" stroke-width="48" stroke-linecap="round"/>
+  <rect x="180" y="316" width="664" height="480" rx="76" fill="url(#box)"/>
+  <rect x="180" y="424" width="664" height="22" fill="#630617" fill-opacity="0.5"/>
+  <g fill="#ffffff">
+    <polygon points="414,504 622,464 622,518 414,558"/>
+    <rect x="414" y="508" width="44" height="196" rx="10"/>
+    <rect x="578" y="468" width="44" height="196" rx="10"/>
+    <ellipse cx="396" cy="706" rx="58" ry="42" transform="rotate(-20 396 706)"/>
+    <ellipse cx="560" cy="666" rx="58" ry="42" transform="rotate(-20 560 666)"/>
+  </g>
+</svg>

@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from swgate_model import ConfigError, Finding, ParseError
 
@@ -112,6 +113,17 @@ def _facts_from(data: Mapping[str, object]) -> PackageFacts:
     )
 
 
+def is_safe_executable_name(name: str) -> bool:
+    """Whether *name* is a non-empty single path component safe to join onto a dir."""
+    return (
+        name not in ("", ".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and "\x00" not in name
+        and Path(name).name == name
+    )
+
+
 def _executables(products: list[object], targets: list[object]) -> tuple[str, ...]:
     """Every executable SwiftPM builds: the declared products, then the implicit ones.
 
@@ -125,7 +137,13 @@ def _executables(products: list[object], targets: list[object]) -> tuple[str, ..
         name = _as_str(target["name"], "targets[].name")
         if target["type"] == _EXECUTABLE_KIND and name not in covered:
             names.append(name)
-    return tuple(dict.fromkeys(names))
+    unique = tuple(dict.fromkeys(names))
+    for name in unique:
+        if not is_safe_executable_name(name):
+            raise ParseError(
+                f"dump-package executable name {name!r} is not a safe file name"
+            )
+    return unique
 
 
 def _declared_executables(products: list[object]) -> tuple[list[str], set[str]]:

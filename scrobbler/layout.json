@@ -7,6 +7,7 @@
   "app_name": "Listensmith Scrobbler.app",
   "executable": "scrobbler",
   "data_dir": "Library/Application Support/listensmith/scrobbler",
+  "app_dir": "Applications",
   "config_file": ".config/listensmith/scrobbler.json",
   "token_file": ".config/listensmith/token",
   "signing_config": ".config/swift_gate/signing.toml",

@@ -8,8 +8,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apple-music-toolbox"
-version = "0.5.0"
-description = "Tools for Apple Music on macOS: what was added most recently, an album's favorites, making Music.app reread changed tags, auditing a library folder and a synced iPhone for missing files, a scrobbler that records what Music.app plays, and a play-count baseline of the whole library"
+version = "0.6.0"
+description = "Tools for Apple Music on macOS: recently added albums, album stats, tag refresh, library and synced-iPhone audits, curation export, backup checks, a scrobbler and play-count baseline, a signed LaunchAgent runner, and a menu-bar tray"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 #
@@ -133,11 +133,16 @@ mypy_path = [
   # sys.path at runtime where mypy cannot see it.
   "$MYPY_CONFIG_FILE_DIR/library_audit/src",
   "$MYPY_CONFIG_FILE_DIR/phone_audit/src",
+  # play_count_baseline's, curation_export's, and backup_check's private src/ folders,
+  # which their entry points and suites put on sys.path at runtime where mypy cannot see it.
+  "$MYPY_CONFIG_FILE_DIR/play_count_baseline/src",
+  "$MYPY_CONFIG_FILE_DIR/curation_export/src",
+  "$MYPY_CONFIG_FILE_DIR/backup_check/src",
   # The scrobbler's private src/, which its entry point and its suites put on sys.path.
   "$MYPY_CONFIG_FILE_DIR/scrobbler/src",
-  # signed_app's front module, which the scrobbler and the runner import, and the src/
-  # it puts on sys.path at runtime where mypy cannot see it: the generic build, sign and
-  # install steps both apps' modules call.
+  # signed_app's front module, which the scrobbler, the runner, and menubar import, and the src/
+  # it puts on sys.path at runtime where mypy cannot see it: the generic build, sign, and
+  # install steps all three apps' modules call.
   "$MYPY_CONFIG_FILE_DIR/signed_app",
   "$MYPY_CONFIG_FILE_DIR/signed_app/src",
   # inkscape_locate, which signed_app's app_icon imports to find Inkscape.
@@ -166,6 +171,15 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/nested_checkout",
   # The subdirectory conventions os_schedule_gen's and pyproject_config's suites import.
   "$MYPY_CONFIG_FILE_DIR/tool_subdirs",
+  # menubar_kit and status_page_kit, which the menu-bar tray imports, plus menubar_kit's
+  # tests/ for its shared fake host (_mk_fixtures), and menubar's own src/ and tests/.
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/status_page_kit",
+  "$MYPY_CONFIG_FILE_DIR/status_page_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar/tests",
 ]
 
 [[tool.mypy.overrides]]
@@ -174,9 +188,9 @@ mypy_path = [
 module = ["jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
-# The scrobbler's and the runner's Swift packages are gated by swift_gate, which ships
-# here: run python swift_gate/swift_gate.py --path scrobbler/app, or --path runner/app,
-# on macOS. It reads this table from the nearest pyproject.toml.
+# The scrobbler's, the runner's, and menubar's Swift packages are gated by swift_gate, which ships
+# here: run python swift_gate/swift_gate.py --path scrobbler/app, --path runner/app, or
+# --path menubar/app on macOS. It reads this table from the nearest pyproject.toml.
 [tool.swift_gate]
 # The one macOS deployment floor the package declares, exactly.
 macos_floor = "14"
@@ -190,6 +204,11 @@ exclude = [
   # same two seams, proven by its RUNNER_LIVE suite and the installed app instead.
   "runner/app/Sources/RunnerLive",
   "runner/app/Sources/runner",
+  # menubar_kit's SwiftUI/AppKit views and the tray's live views and executable: proven by
+  # their smoke-test targets and the installed app instead.
+  "menubar_kit/swift/Sources/MenubarKitViews",
+  "menubar/app/Sources/ToolboxLive",
+  "menubar/app/Sources/apple-music-toolbox-menubar",
 ]
 
 # --- Tables the shipped tests read. ---
@@ -232,7 +251,11 @@ exclude = ["NOTICE"]
 # connected iPhone, and LIBRARY_AUDIT_LIVE=1 runs library_audit's live read-only listing
 # test against the running Music.app; unset, each skips. PLAY_COUNT_BASELINE_LIVE=1 runs
 # play_count_baseline's live read-only run against the running Music.app, into a
-# temporary folder; unset, it skips. SCROBBLER_LIVE=1 enables the
+# temporary folder; unset, it skips. CURATION_EXPORT_LIVE=1 runs curation_export's live
+# read-only run against the running Music.app, into a temporary folder; unset, it skips.
+# BACKUP_CHECK_LIVE=1 runs backup_check's live read-only tmutil check against a fresh
+# temporary directory with --max-backup-age-days 0; unset, it skips.
+# SCROBBLER_LIVE=1 enables the
 # scrobbler's live Swift smoke test against the running Music.app; unset, it is disabled.
 # It is read by the Swift package under scrobbler/app/, which the test scans as well.
 # SCROBBLER_REGOLD=1 makes the scrobbler's Swift golden tests write their files under
@@ -249,6 +272,8 @@ env = [
   "PHONE_AUDIT_LIVE",
   "LIBRARY_AUDIT_LIVE",
   "PLAY_COUNT_BASELINE_LIVE",
+  "CURATION_EXPORT_LIVE",
+  "BACKUP_CHECK_LIVE",
   "SCROBBLER_LIVE",
   "SCROBBLER_REGOLD",
   "RUNNER_LIVE",

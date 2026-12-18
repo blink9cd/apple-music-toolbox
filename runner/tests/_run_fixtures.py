@@ -25,7 +25,7 @@ import json
 import plistlib
 import sys
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +50,7 @@ from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstra
     FakeLaunchd,
     FakeTools,
     HostKit,
+    IconTools,
     done,
     make_host_kit,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "FakeClock",
     "FakeLaunchd",
     "FakeTools",
+    "IconTools",
     "Kit",
     "OTHER_PYTHON",
     "app_host",
@@ -108,6 +110,8 @@ class Kit(HostKit):
 
     layout: run_layout.RunLayout
     paths: run_layout.RunPaths
+    #: The icon tools' fake, which sits in front of the kit's other tools.
+    icon_tools: IconTools = field(init=False)
 
     @property
     def probe(self) -> Path:
@@ -185,6 +189,26 @@ class Kit(HostKit):
         plist = self.paths.app_bundle / "Contents" / "Info.plist"
         plist.write_bytes(plistlib.dumps(info))
 
+    def install_legacy(self, bundle_id: str | None = None) -> Path:
+        """Put an earlier bundle in `paths.legacy_bundle`, named by `bundle_id`."""
+        legacy = self.paths.legacy_bundle
+        contents = legacy / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": bundle_id or self.layout.bundle_id})
+        )
+        return legacy
+
+    def write_agent_plist(self, label: str, program: Path) -> Path:
+        """Write an agent plist in the fake LaunchAgents folder naming `program`."""
+        launch_agents_dir = self.home / "Library" / "LaunchAgents"
+        launch_agents_dir.mkdir(parents=True, exist_ok=True)
+        plist = launch_agents_dir / f"{label}.plist"
+        plist.write_bytes(
+            plistlib.dumps({"Label": label, "ProgramArguments": [str(program)]})
+        )
+        return plist
+
 
 def make_kit(test: unittest.TestCase) -> Kit:
     """A host on a temporary home, removed when `test` ends, with fresh fakes.
@@ -201,4 +225,12 @@ def make_kit(test: unittest.TestCase) -> Kit:
     shared = {
         field.name: getattr(base, field.name) for field in dataclasses.fields(base)
     }
-    return Kit(**shared, layout=layout, paths=layout.paths(base.home))
+    kit = Kit(**shared, layout=layout, paths=layout.paths(base.home))
+    # Match the temporary home's real user id: `require_app_folder` checks `st_uid`
+    # against `host.uid` on the real temporary folder. inkscape, sips, and iconutil are
+    # answered here, so no test renders anything real.
+    kit.icon_tools = IconTools(kit.host.run)
+    kit.host = dataclasses.replace(
+        kit.host, uid=base.home.lstat().st_uid, run=kit.icon_tools.run
+    )
+    return kit

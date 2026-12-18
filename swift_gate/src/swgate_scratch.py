@@ -1,8 +1,8 @@
 """Where each package builds: the scratch base, its per-package dir, and making it private.
 
 Private to ``swift_gate``; :mod:`swgate_stages` re-exports every name here, so the
-pipeline and its callers keep one import. Kept apart from the stages so that module
-stays under the file-length bar.
+pipeline and its callers keep one import. Kept separate from `swgate_stages` to keep
+scratch-directory handling isolated.
 
 Entry point assumptions
 -----------------------
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import os
 import shutil
 import stat
@@ -21,8 +20,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from swgate_prune import scratch_name, write_marker
+
 _SCRATCH_DIRNAME = "swift_gate"
-_SCRATCH_HASH_CHARS = 16
 # The scratch base's mode: its user's alone, since --sign signs what is built there.
 PRIVATE_MODE = 0o700
 # The group and other write bits: either lets someone else change the folder's entries.
@@ -44,12 +44,25 @@ def scratch_for(package: Path, base: Path) -> Path:
     cannot be resolved (a link loop, which Python before 3.13 raises as
     ``RuntimeError``) is :class:`ScratchError` ``create``, never a traceback.
     """
+    return scratch_and_key(package, base)[0]
+
+
+def scratch_and_key(package: Path, base: Path) -> tuple[Path, str]:
+    """:func:`scratch_for`'s dir and the resolved path it is named for, from one resolve.
+
+    A run passes the key on to :func:`prepare_scratch` as the marker, so the dir name and
+    the marker can never come from two resolves that disagree.
+    """
+    key = _package_key(package)
+    return base / scratch_name(key), key
+
+
+def _package_key(package: Path) -> str:
+    """*package*'s resolved path as text: what its dir is named for and its marker holds."""
     try:
-        resolved = package.resolve()
+        return str(package.resolve())
     except (OSError, RuntimeError) as exc:
         raise ScratchError("create", _as_os_error(exc)) from exc
-    digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()
-    return base / digest[:_SCRATCH_HASH_CHARS]
 
 
 class ScratchError(Exception):
@@ -67,7 +80,9 @@ class ScratchError(Exception):
         self.error = error
 
 
-def prepare_scratch(scratch: Path, base: Path, *, given: bool = False) -> None:
+def prepare_scratch(
+    scratch: Path, base: Path, *, given: bool = False, package_key: str | None = None
+) -> None:
     """Secure *base*, then create *scratch*, its child, in it, before any ``swift`` call.
 
     SwiftPM would create it itself, but a failure there would surface as a failed or
@@ -81,10 +96,15 @@ def prepare_scratch(scratch: Path, base: Path, *, given: bool = False) -> None:
     walk over every folder above the parent (:func:`_require_trusted_ancestors`), leave
     only the running user or root able to rename the base or any folder on its way. A
     *scratch* that is not a child of *base* is a ``ValueError``: :func:`scratch_for`
-    makes the pair.
+    makes the pair. With *package_key*, the resolved package path from
+    :func:`scratch_and_key`, it is recorded in *scratch* as the marker
+    :func:`swgate_prune.prune_dead_scratch` reads (best effort, never raised); a key
+    that does not name *scratch* is a ``ValueError``, since pruning would ignore it.
     """
     if scratch.parent != base:
         raise ValueError("the scratch dir must be a child of the scratch base")
+    if package_key is not None and scratch_name(package_key) != scratch.name:
+        raise ValueError("the package key must name the scratch dir")
     if sys.platform == "win32":  # pragma: only-on win32
         # swift_gate runs on macOS only; this lets a win32 type-check pass.
         if base.is_symlink():
@@ -97,7 +117,7 @@ def prepare_scratch(scratch: Path, base: Path, *, given: bool = False) -> None:
     else:  # pragma: only-on posix
         descriptor = secure_given_base(base) if given else make_base_private(base)
         try:
-            _secure_package_dir(descriptor, scratch.name)
+            _secure_package_dir(descriptor, scratch.name, package_key)
         finally:
             os.close(descriptor)
 
@@ -297,24 +317,29 @@ def _is_link_at(parent: int, name: str) -> bool:  # pragma: only-on posix
         return False
 
 
-def _secure_package_dir(base: int, name: str) -> None:  # pragma: only-on posix
-    """Make or take the package's folder *name* in the judged *base*, and judge it.
+def _secure_package_dir(
+    base: int, name: str, marker: str | None
+) -> None:  # pragma: only-on posix
+    """Make or take the package's folder *name* in the judged *base*, judge it, mark it.
 
     Its name is predictable (a hash of the package path), so while the base was open to
     others a link or another user's folder could have been planted there: a link, a
-    folder of another user, or one group or others may write is ``secure``.
+    folder of another user, or one group or others may write is ``secure``. Only a
+    folder that passes gets *marker*, written through the same descriptor.
     """
     descriptor = _open_child_dir(base, name)
     try:
         status = os.fstat(descriptor)
+        _require_own(status)
+        if stat.S_IMODE(status.st_mode) & _SHARED_WRITE:
+            raise _refusal(
+                "the package's scratch folder lets group or others write it, so its "
+                "contents cannot be trusted: delete it, then run again"
+            )
+        if marker is not None:
+            write_marker(descriptor, marker)
     finally:
         os.close(descriptor)
-    _require_own(status)
-    if stat.S_IMODE(status.st_mode) & _SHARED_WRITE:
-        raise _refusal(
-            "the package's scratch folder lets group or others write it, so its "
-            "contents cannot be trusted: delete it, then run again"
-        )
 
 
 def _no_posix_folders() -> (

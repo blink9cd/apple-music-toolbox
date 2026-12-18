@@ -31,8 +31,10 @@ import swgate_signing  # noqa: E402 - on sys.path once signed_app is imported
 _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_app_bundle.py": 34,
     "test_app_hardening.py": 6,
-    "test_app_icon.py": 17,
+    "test_app_icon.py": 24,
     "test_app_install.py": 21,
+    "test_app_location.py": 39,
+    "test_app_plist.py": 7,
     "test_app_resources.py": 5,
     "test_app_signable.py": 22,
     "test_app_swap.py": 27,

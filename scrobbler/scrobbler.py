@@ -76,8 +76,9 @@ EXIT_CANNOT: Final = 2
 #: Every parser's epilog: what the tool needs.
 _EPILOG: Final = (
     "Prerequisites: the Python release requires-python names in the project's "
-    "pyproject.toml, and macOS 14 or later. build and install need the Swift toolchain, "
-    "Inkscape for the app icon (on PATH, through $INKSCAPE, or as the macOS app), and codesign; "
+    "pyproject.toml, and macOS 14 or later. build and install need the Swift toolchain "
+    "and codesign (plus Inkscape on PATH, through $INKSCAPE, or as the macOS app only "
+    "when icon/AppIcon.icns is absent or being regenerated); "
     "build --sign and install need a signing identity in the signing "
     "setting file layout.json names, outside every checkout. Run install from the "
     "repository's main checkout, never a linked worktree; see scrobbler.md."

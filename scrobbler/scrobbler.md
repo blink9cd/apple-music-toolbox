@@ -158,8 +158,11 @@ relay's pages go idle at once instead of after the stale window. Each goes two w
 
 ### The files it writes
 
-Everything lives under the data folder, `~/Library/Application Support/listensmith/scrobbler/`
-(written `<data>` here), each folder mode 0700 and each file 0600. Every folder is checked,
+The app bundle itself installs into `~/Applications/Listensmith Scrobbler.app` (macOS
+keeps an app record, and so a Login Items row, only for an app under an Applications
+folder). Everything else lives under the data folder,
+`~/Library/Application Support/listensmith/scrobbler/` (written `<data>` here), each
+folder mode 0700 and each file 0600. Every folder is checked,
 through an open that does not follow a symbolic link, to belong to you and to be private
 before anything is written in it. The app makes its own folders the same way at its start:
 the data folder, each missing folder above it, and `queue`, `refused`, `state` and `logs`
@@ -452,7 +455,7 @@ exit 1, never a traceback.
 | --- | --- | --- |
 | `version` | prints the layout's version | 0, 2 refused |
 | `build --out DIR [--sign]` | builds and assembles the bundle in `DIR`; with `--sign`, signs and verifies it | 0 built, 1 failed, 2 refused |
-| `install` | builds, signs and verifies the app, swaps it into the data folder, loads its LaunchAgent, and waits for the app to report its start | 0 started, 1 failed or never started, 2 refused |
+| `install` | builds, signs and verifies the app, swaps it into `~/Applications`, loads its LaunchAgent, and waits for the app to report its start | 0 started, 1 failed or never started, 2 refused |
 | `uninstall` | unloads the LaunchAgent and removes its plist; keeps the app, the queue, the state and the config | 0, 1 when launchd will not settle, 2 refused |
 | `status [--session-check \| --json]` | the health report below | 0 healthy, 1 needs attention, 2 cannot judge or not installed |
 
@@ -483,11 +486,13 @@ alike, rather than chmodded back: restore it with `chmod 700` on the named folde
 scratch folder stays between builds: it is SwiftPM's
 incremental cache. SwiftPM is asked where it put the product (`--show-bin-path`) rather than the
 layout being assumed. Inside the bundle's Contents folder are the executable, in MacOS, Info.plist, and the app icon,
-`AppIcon.icns` in the bundle's `Resources` folder, which `build` makes from the committed drawings in `icon/`
-(`app-icon.svg`, with `app-icon-small.svg` for the smallest sizes) through signed_app's
-`app_icon`. That step runs Inkscape, `sips`, and `iconutil`, so Inkscape is a prerequisite
-(found through `$INKSCAPE`, then on `PATH`, then as the macOS app); a missing or failing tool is a build
-failure naming it. The icon is built into the private scratch folder, never the output
+`AppIcon.icns` in the bundle's `Resources` folder. By default, `build` copies the pre-rendered
+`icon/AppIcon.icns` beside the committed drawings in `icon/` (`app-icon.svg`, with
+`app-icon-small.svg` for the smallest sizes) through signed_app's `app_icon`. Only when
+`icon/AppIcon.icns` is absent or regenerated (delete it before `build`, or call
+`app_icon.build_icns(..., use_prebuilt=False)`; see `signed_app`'s `signed_app.md`) does that
+step run Inkscape (found through `$INKSCAPE`, then on `PATH`, then as the macOS app),
+`sips`, and `iconutil`; a missing or failing tool is then a build failure naming it. The icon is built into the private scratch folder, never the output
 folder. The property list names `CFBundleIconFile`, the bundle ID, the display name, the executable, the layout's
 version, macOS 14.0 as the floor, `LSUIElement` (no Dock icon), and the text macOS shows
 when the app first asks to read Music.app. It holds no signing value.
@@ -522,18 +527,24 @@ swift_gate's redaction, which scrubs certificate names and team IDs, before it i
    folder.
 2. Reads the signing identity, refusing as above.
 3. Removes the `.staging-<pid>/` folders an install whose process is gone left in the
-   data folder (one it cannot remove is a warning), then builds, signs and verifies a new
-   bundle in `.staging-<pid>/` of its own inside the data folder, so a failed build
-   leaves the running app and its agent untouched.
+   data folder (one it cannot remove is a warning), checks that `~/Applications` exists
+   (making it when missing, never chmodding it, and refusing a link, another user's
+   folder, a group- or world-writable folder, or a folder on another volume than the data
+   folder), then builds, signs and verifies a new bundle in `.staging-<pid>/` of its own
+   inside the data folder, so a failed build leaves the running app and its agent
+   untouched.
 4. Asks launchd about the agent. An unexpected answer is exit 1 before anything is
    replaced, since the swap deletes the old app. A loaded agent is stopped and its plist
    kept, so a failure from here on still reads as installed in `status`.
-5. Swaps the bundle in: the new one and the old one exchanged in one atomic step, so an
-   app is at the path at every moment, then the staging folder, now holding the old one,
-   deleted. A failed exchange moves nothing. An old app that cannot be deleted is a
+5. Swaps the bundle into `~/Applications/Listensmith Scrobbler.app`: the new one and the
+   old one exchanged in one atomic step, so an app is at the path at every moment, then
+   registers it with LaunchServices (`lsregister -f`; a failure is a warning, since macOS
+   registers it at its next launch), then deletes the staging folder, now holding the old
+   one. A failed exchange moves nothing. An old app that cannot be deleted is a
    warning, not a failure: the new app is already in place. Then any other `.app` folder in the data folder whose
    Info.plist carries the scrobbler's bundle id, a copy left under an earlier `app_name`,
-   is deleted the same way. It is found by bundle id, never by a remembered name, so every
+   is deleted the same way, leaving the current name's legacy copy in the data folder for
+   step 8. It is found by bundle id, never by a remembered name, so every
    rename is covered; a link is never followed, and a folder without a readable Info.plist
    is kept. The installed app is told apart by the folder entry it is, never by its
    spelling: on a volume that ignores case (default APFS), a rename that changes only case
@@ -551,11 +562,21 @@ swift_gate's redaction, which scrubs certificate names and team IDs, before it i
    app writes its start before it asks Music.app anything, so a slow running check or
    permission request no longer holds that first write past the deadline. An app that
    never reports is exit 1, naming its error log.
+8. Retires any earlier copy left in the data folder (`<data>/Listensmith Scrobbler.app`):
+   only when its `CFBundleIdentifier` is the scrobbler's and no readable plist in
+   `~/Library/LaunchAgents` still names a program inside it, it unregisters that copy
+   with `lsregister -u`, renames it aside, and deletes it. Because only the scrobbler's
+   own agent names it, the earlier copy retires on the first install after the move; if
+   another plist names it or cannot be read, the copy is kept and reported without
+   failing the install, and `scrobbler.py status` reports it as needing attention until
+   it is retired.
 
 A file-system failure on the way, such as a LaunchAgents folder that cannot be written, is
 one `ERROR:` line and exit 1.
 
-macOS then asks whether Listensmith Scrobbler may control Music (Automation): at once
+Because the scrobbler holds a Music Automation grant, watch the first run after the move
+in `scrobbler.py status`'s Automation row; if macOS asks again, any prompt is yours
+to answer. macOS asks whether Listensmith Scrobbler may control Music (Automation): at once
 when Music.app is running as the app starts, otherwise at the first play, pause or track
 change, since the app watches Music's player notices and not its launch. The prompt stays
 up until it is answered. Allow it, or no play is logged. The last line `install` prints
@@ -570,7 +591,8 @@ milliseconds in which `install` reads the status, which is why that line says "i
 Exit 2 "not installed" when the agent's plist is absent, asking nothing else. Otherwise,
 "cannot judge" (exit 2) when launchctl gives an unexpected answer or codesign cannot run,
 and "needs attention" (exit 1) for each of: the agent not loaded; the app missing; the
-app failing `codesign --verify --strict`; `status.json` missing, unreadable, a
+app failing `codesign --verify --strict`; an earlier copy of the app remaining in the
+data folder (`<data>/Listensmith Scrobbler.app`); `status.json` missing, unreadable, a
 symbolic link or anything else not a regular file, over 64 KiB, not JSON (Infinity and
 NaN included), of another format, or
 holding a time that is not finite; a heartbeat older than 90 s; Automation denied; an
@@ -638,11 +660,11 @@ options:
 
 Prerequisites: the Python release requires-python names in the project's
 pyproject.toml, and macOS 14 or later. build and install need the Swift
-toolchain, Inkscape for the app icon (on PATH, through $INKSCAPE, or as the
-macOS app), and codesign; build --sign and install need a signing identity in
-the signing setting file layout.json names, outside every checkout. Run
-install from the repository's main checkout, never a linked worktree; see
-scrobbler.md.
+toolchain and codesign (plus Inkscape on PATH, through $INKSCAPE, or as the
+macOS app only when icon/AppIcon.icns is absent or being regenerated); build
+--sign and install need a signing identity in the signing setting file
+layout.json names, outside every checkout. Run install from the repository's
+main checkout, never a linked worktree; see scrobbler.md.
 ```
 
 ## Install and uninstall
@@ -670,8 +692,9 @@ For the person who installs it, once per Mac:
    a shell's startup file or a session-start hook: it prints nothing when healthy.
 
 Re-run `install` after any change to the app; it swaps the bundle and restarts the agent.
-`scrobbler.py uninstall` unloads the agent and removes its plist, and keeps the app, the
-queue, the refused records, the state, the logs and the config, so a later `install` picks
+`scrobbler.py uninstall` unloads the agent and removes its plist, keeping the app in
+`~/Applications`, the queue, the refused records, the state and the logs in the data
+folder, and the config in `~/.config/listensmith`, so a later `install` picks
 up where it stopped. Nothing it keeps is deleted for you; remove the data folder by hand
 only once its queue is empty.
 

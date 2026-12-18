@@ -6,6 +6,8 @@ temporary home.
 
 from __future__ import annotations
 
+import dataclasses
+import plistlib
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +99,46 @@ class StatusTest(unittest.TestCase):
         code, lines = self.status()
         self.assertEqual(code, 1)
         self.assertEqual(lines[1], "- the runner's allowlist is missing or malformed")
+
+    def test_a_legacy_copy_in_the_data_folder_needs_attention(self) -> None:
+        self.kit.install_app()
+        legacy = self.kit.install_legacy()
+        code, lines = self.status()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            lines[0], "Apple Music Toolbox Runner: NEEDS ATTENTION (exit 1)"
+        )
+        self.assertEqual(
+            lines[1],
+            f"- an earlier copy remains at {legacy}; "
+            "nothing names it: run install again to retire it",
+        )
+
+    def test_a_legacy_copy_named_by_an_agent_names_that_agent(self) -> None:
+        self.kit.install_app()
+        legacy = self.kit.install_legacy()
+        self.kit.write_agent_plist(
+            "local.example.job", legacy / "Contents" / "MacOS" / "runner"
+        )
+        code, lines = self.status()
+        self.assertEqual(code, 1)
+        self.assertIn("local.example.job", lines[1])
+
+    def test_a_layout_without_app_dir_does_not_flag_the_installed_bundle_as_legacy(
+        self,
+    ) -> None:
+        layout = dataclasses.replace(self.kit.layout, app_dir=None)
+        paths = layout.paths(self.kit.home)
+        self.kit.write_record()
+        exe = paths.app_bundle / "Contents" / "MacOS" / layout.executable
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(fx.BUILT_BYTES)
+        (paths.app_bundle / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps({"AMTRunnerAllowlist": dict(self.kit.allowlist())})
+        )
+        code = run_status.status(self.kit.host, layout)
+        self.assertEqual(code, 0)
+        self.assertIn("HEALTHY (exit 0)", self.kit.out.getvalue())
 
 
 if __name__ == "__main__":

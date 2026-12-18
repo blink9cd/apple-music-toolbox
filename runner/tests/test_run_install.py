@@ -16,6 +16,7 @@ import stat
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -96,6 +97,7 @@ class BuildTest(InstallCase):
         self.assertEqual(
             self.info(),
             {
+                "CFBundleIconFile": "AppIcon",
                 "CFBundleIdentifier": "local.apple-music-toolbox.runner",
                 "CFBundleName": "Apple Music Toolbox Runner",
                 "CFBundleDisplayName": "Apple Music Toolbox Runner",
@@ -300,9 +302,16 @@ class InstallOutcomeTest(InstallCase):
 
         self.kit.launchd.on_bootstrap = started
         self.assertEqual(self.install(), 0)
-        steps = "git build sign verify display bootout bootstrap bootout"
-        self.assertEqual(self.kit.log, steps.split())
+        steps = [
+            *"git build sign verify display".split(),
+            f"lsregister -f {_APP}",
+            *"bootout bootstrap bootout".split(),
+        ]
+        self.assertEqual(self.kit.log, steps)
         self.assert_installed_and_tidy()
+        self.assertEqual(
+            self.kit.paths.app_bundle, self.kit.home / "Applications" / _APP
+        )
         self.assertEqual(
             seen[0]["ProgramArguments"],
             [
@@ -446,7 +455,7 @@ class InstallFailureTest(InstallCase):
             real_rmtree(path, ignore_errors=ignore_errors)
 
         self.kit.probe_reports("granted")
-        with mock.patch.object(run_install.shutil, "rmtree", rmtree):
+        with mock.patch.object(run_install, "shutil", SimpleNamespace(rmtree=rmtree)):
             self.assertEqual(self.install(), 0)
         (warning,) = self.kit.err.getvalue().splitlines()
         self.assertTrue(warning.startswith("WARNING: the new app is in place"))

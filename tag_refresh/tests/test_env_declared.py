@@ -75,6 +75,8 @@ _VENDORED = frozenset(
         "tool_subdirs",
         "inkscape_locate",
         "signed_app",
+        "menubar_kit",
+        "status_page_kit",
     }
 )
 # Credentials the project reads but must never declare, each with its reason. A mapping,

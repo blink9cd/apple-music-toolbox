@@ -17,7 +17,7 @@ sys.path.insert(0, str(_HERE.parent / "src"))
 
 import run_layout  # noqa: E402 - import follows the sys.path bootstrap above
 
-#: Every key the layout file holds, restated here so a dropped key fails a test.
+#: Every required key the layout file holds, restated here so a dropped key fails a test.
 _KEYS = frozenset(
     {
         "version",
@@ -31,8 +31,10 @@ _KEYS = frozenset(
         "signing_config",
     }
 )
+#: The keys a layout file may omit.
+_OPTIONAL_KEYS = frozenset({"app_dir"})
 #: The keys whose values are home-relative paths.
-_PATH_KEYS = ("data_dir", "signing_config")
+_PATH_KEYS = ("data_dir", "app_dir", "signing_config")
 #: The keys whose values each name one file or folder inside a derived folder.
 _NAME_KEYS = ("app_name", "launchd_label", "grant_label", "executable")
 
@@ -75,13 +77,17 @@ class LoadLayoutTest(LayoutCase):
     def test_every_key_loads_with_its_value(self) -> None:
         layout = run_layout.load_layout()
         document = _real_document()
-        self.assertEqual(set(document), _KEYS)
-        for key in sorted(_KEYS):
+        self.assertEqual(set(document), _KEYS | _OPTIONAL_KEYS)
+        for key in sorted(_KEYS | _OPTIONAL_KEYS):
             with self.subTest(key=key):
                 self.assertEqual(getattr(layout, key), document[key])
 
+    def test_the_committed_layout_installs_into_applications(self) -> None:
+        self.assertEqual(run_layout.load_layout().app_dir, "Applications")
+
     def test_the_loader_s_keys_are_the_file_s(self) -> None:
         self.assertEqual(run_layout.layout_keys(), _KEYS)
+        self.assertEqual(run_layout.optional_layout_keys(), _OPTIONAL_KEYS)
 
     def test_no_value_is_absolute(self) -> None:
         for key, value in _real_document().items():
@@ -120,8 +126,10 @@ class RefusalTest(LayoutCase):
                 self.assert_refused(self.write_layout(document), key, "relative")
 
     def test_a_home_shorthand_path_value_is_named(self) -> None:
-        document = {**_real_document(), "data_dir": "~/data"}
-        self.assert_refused(self.write_layout(document), "data_dir", "relative")
+        for key in _PATH_KEYS:
+            with self.subTest(key=key):
+                document = {**_real_document(), key: "~/data"}
+                self.assert_refused(self.write_layout(document), key, "relative")
 
     def test_a_name_holding_a_slash_is_named(self) -> None:
         for key in _NAME_KEYS:
@@ -178,17 +186,34 @@ class PathsTest(LayoutCase):
             with self.subTest(path=name):
                 self.assertTrue(path.is_relative_to(home), path)
 
-    def test_the_data_folder_holds_the_app_the_logs_and_the_grant_result(self) -> None:
+    def test_the_app_lives_in_applications_and_the_data_folder_keeps_the_rest(
+        self,
+    ) -> None:
         home = self.scratch / "home"
         layout = run_layout.load_layout()
         paths = layout.paths(home)
         data = home / layout.data_dir
+        apps = home / "Applications"
         self.assertEqual(paths.data_dir, data)
-        self.assertEqual(paths.app_bundle, data / layout.app_name)
+        self.assertEqual(paths.app_dir, apps)
+        self.assertEqual(paths.app_bundle, apps / layout.app_name)
+        self.assertEqual(paths.legacy_bundle, data / layout.app_name)
         self.assertEqual(paths.logs_dir, data / "logs")
         self.assertEqual(paths.grant_err_log, data / "logs" / "grant.err.log")
         self.assertEqual(paths.grant_dir, data / "grant")
         self.assertEqual(paths.grant_result, data / "grant" / "result.json")
+
+    def test_a_layout_without_app_dir_keeps_the_bundle_in_the_data_folder(self) -> None:
+        document = _real_document()
+        document.pop("app_dir", None)
+        layout = run_layout.load_layout(self.write_layout(document))
+        self.assertIsNone(layout.app_dir)
+        home = self.scratch / "home"
+        paths = layout.paths(home)
+        data = home / layout.data_dir
+        self.assertEqual(paths.app_dir, data)
+        self.assertEqual(paths.app_bundle, data / layout.app_name)
+        self.assertEqual(paths.legacy_bundle, data / layout.app_name)
 
     def test_the_signing_and_agent_paths(self) -> None:
         home = self.scratch / "home"

@@ -1,15 +1,13 @@
 """The signing output folder judged as a secure path, and signed at the path it judged.
 
-Regression tests for the second security review of the signed-app build. M1: the output
-folder was judged by a `stat` that follows links, then handed to codesign by the name it
-was given, so a link swapped after the check (or an ancestor another user controls) let
-another user's bundle be signed; now the folder is resolved once, every folder from the
-root down to it is judged without following a link, and codesign is handed that
-resolved path. L1: a relative output folder was judged against the process's working
-folder but signed from the entry script's; now it is made absolute before either.
-Review round: assemble built in the folder as given while signing resolved it, and a
-root-owned output folder was accepted; now assemble builds in, and returns, the resolved
-folder, and the output folder itself must be the running user's.
+Invariants verified for the signed-app build:
+- The output folder is resolved once to an absolute path before checking or assembling,
+  every directory from the root down to it is checked without following symlinks, and both
+  assembly and codesign operate on that resolved path.
+- A relative output folder is resolved against the process's working directory before
+  validation or signing, so both see the same path.
+- The output folder itself must be owned by the running user (root-owned output folders
+  are rejected), and assembly builds in and returns the resolved folder.
 
 The walk's file-status reader is injected where a test needs a status the suite cannot
 make (a folder of another user's, or of root's); everything else is real folders and

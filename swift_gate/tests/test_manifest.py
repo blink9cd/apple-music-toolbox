@@ -28,7 +28,7 @@ from swgate_model import ConfigError, ParseError  # noqa: E402 - same
 #: RecursionError, not ValueError, on it (a regression seed for both parsers' properties).
 _TOO_DEEP = "[" * 1_000_000
 
-# The deterministic profile fuzz_gate's convention registers (fuzz_gate.md, "Determinism"):
+# The deterministic Hypothesis profile for reproducible in-suite runs:
 # derandomized so the in-suite run is reproducible, with no per-example deadline and no
 # too_slow check, so machine load cannot fail a property that holds. Loaded at import,
 # before any @given below is decorated, because a property snapshots its settings then.
@@ -113,6 +113,20 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(ParseError) as caught:
             swgate_manifest.parse_dump_package(_TOO_DEEP)
         self.assertIn("not JSON", str(caught.exception))
+
+    def test_unsafe_executable_names_are_parse_errors(self) -> None:
+        bad_names = ("", ".", "..", "../evil", "a/b", "a\\b", "bad\x00name")
+        for bad in bad_names:
+            product = {
+                "name": bad,
+                "targets": ["Floor"],
+                "type": {"executable": None},
+            }
+            with self.subTest(kind="product", name=bad), self.assertRaises(ParseError):
+                _facts(products=[product])
+            target = {"name": bad, "settings": [], "type": "executable"}
+            with self.subTest(kind="target", name=bad), self.assertRaises(ParseError):
+                _facts(products=[], targets=[target])
 
     @given(st.text(max_size=200))
     @example(_TOO_DEEP)

@@ -11,7 +11,8 @@ recorded requirement is ever shown, since both name the signing certificate.
 `status` prints a verdict line and its reasons, and exits 2 when the app is not
 installed, 1 when the bundle cannot be trusted (its signer was never recorded or the
 record cannot be read, its signature fails, another identity signed it, codesign cannot
-run, or its allowlist is unreadable) and 0 otherwise, listing what the app may start.
+run, or its allowlist is unreadable) or an earlier copy remains in the data folder, and
+0 otherwise, listing what the app may start.
 
 `locate` is what a scheduled job's installer asks before it writes the app into its own
 agent: given the interpreter and the script the job will pass, it prints the installed
@@ -32,6 +33,7 @@ from pathlib import Path
 from typing import Final
 from xml.parsers.expat import ExpatError
 
+import app_location
 import run_allowlist
 import run_signer
 from app_bundle import (
@@ -104,18 +106,34 @@ def _trusted_allowlist(host: Host, paths: RunPaths) -> run_allowlist.Allowlist:
 
 
 def status(host: Host, layout: RunLayout) -> int:
-    """Print the installed app's verdict; 2 not installed, 1 untrusted, 0 otherwise."""
+    """Print the installed app's verdict; 2 not installed, 1 attention, 0 otherwise."""
     paths = layout.paths(host.home)
     name = layout.display_name
     if not paths.app_bundle.exists():
         print(f"{name}: NOT INSTALLED (exit {EXIT_NOT_INSTALLED})", file=host.out)
         return EXIT_NOT_INSTALLED
+    reasons: list[str] = []
+    allowlist: run_allowlist.Allowlist | None = None
     try:
         allowlist = _trusted_allowlist(host, paths)
     except _Untrusted as error:
+        reasons.append(str(error))
+    if paths.legacy_bundle != paths.app_bundle:
+        legacy = app_location.legacy_reason(
+            paths.legacy_bundle,
+            layout.bundle_id,
+            app_location.agent_plists(
+                host.home / "Library" / "LaunchAgents", (paths.grant_plist,)
+            ),
+        )
+        if legacy is not None:
+            reasons.append(legacy)
+    if reasons:
         print(f"{name}: NEEDS ATTENTION (exit {EXIT_ATTENTION})", file=host.out)
-        print(f"- {error}", file=host.out)
+        for reason in reasons:
+            print(f"- {reason}", file=host.out)
         return EXIT_ATTENTION
+    assert allowlist is not None
     lines = [
         f"{name}: HEALTHY (exit {EXIT_HEALTHY})",
         f"- app: {paths.app_bundle}",

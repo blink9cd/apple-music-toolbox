@@ -9,10 +9,8 @@ and never load it.
 
 ## Why it exists
 
-It was extracted from a weekly maintenance job, "the sweep" in what follows, whose module
-had grown far past a 500-line bar. A file that outgrows that bar must be **decomposed,
-never compressed**: shaving explanatory prose to fit trades reviewability for a
-mechanical measurement, which is the opposite of what the cap is for.
+This library isolates schedule rendering (originally written for a weekly maintenance job)
+into a standalone module with no subprocess, filesystem, or configuration dependencies.
 
 This cluster was the seam that cut cleanly. Everything here is a **pure function of its
 arguments**: no subprocess, no filesystem, no config, no dependency on the sweep's
@@ -44,7 +42,7 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `WeeklySchedule` | One weekly instant; every notation below is a property derived from it. Defined in `src/sched_weekly.py`. |
 | `parse_schedule(day, time_hhmm)` | The schedule from a CLI's `--day`/`--time`; `None` when the time is malformed. |
 | `DAYS` | The weekday names, in the order Task Scheduler spells them; bound a CLI's `--day` to this. |
-| `build_task_xml(schedule, python, script, start_date, *, task_name=TASK_NAME, description=..., args=("--mode", "run"), working_directory=None, execution_limit="PT3H", logon_type="S4U")` | Schema-valid least-privilege weekly or daily Task Scheduler XML; one call to `render_task_xml`. |
+| `build_task_xml(schedule, python, script, start_date, *, task_name=TASK_NAME, description=..., args=("--mode", "run"), working_directory=None, execution_limit="PT4H", logon_type="S4U")` | Schema-valid least-privilege weekly or daily Task Scheduler XML; one call to `render_task_xml`. |
 | `render_task_xml(*, task_name, description, triggers, logon_type, command, arguments, working_directory, execution_limit)` | Any least-privilege Task Scheduler task, from a trigger list. |
 | `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` | The trigger types `render_task_xml` renders, and their union. |
 | `LOGON_TYPES` | The logon types `render_task_xml` accepts; the constant in `src/sched_task_xml.py` is the list. |
@@ -55,7 +53,7 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `systemd_unit_dir(home, environ=None)` | Where a systemd USER unit lives, honoring `XDG_CONFIG_HOME`. |
 | `launchd_plist_path(home, label=LAUNCHD_LABEL)` | Where the user LaunchAgent plist lives. |
 | `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the empty default. |
-| `DailySchedule` · `parse_daily_time(time_hhmm)` | One instant that fires every day, and its `--time` parser (`None` when malformed). |
+| `DailySchedule` · `HourlySchedule` · `IntervalSchedule` · `MultiDaySchedule` · `parse_daily_time(time_hhmm)` | Daily, hourly, interval (1..1440 min), and multi-day schedules, plus the `--time` parser (`None` when malformed). |
 | `logs_dir(state_dir)` | Where a job's logs live: one definition, because whoever installs the agent must create it long before the job writes into it. |
 | `select_backend(platform, has_systemd=...)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation` and `BACKEND_*`, in `src/sched_hosts.py`. |
 | `requires_elevation(backend)` | True only for Task Scheduler; both POSIX backends are user-scoped. |
@@ -132,33 +130,39 @@ defaults its output is the sweep's task, which a test pins byte for byte.
 
 ## The command line
 
-It renders ONE schedule into any of the four targets and writes the files into an existing
-directory. It installs nothing: register each file with its own scheduler afterwards.
+It renders ONE schedule into any of the four targets and writes the files into
+`--output-dir` (created if missing) or prints them to `--stdout`. It installs nothing:
+register each file with its own scheduler afterward.
 
 ```text
-python os_schedule_gen.py --name NAME --time HH:MM --program PATH --output-dir DIR
-                             [--day DAY] [--arg WORD]... [--target TARGET]... [--force]
-                             [--description TEXT] [--working-directory DIR]
-                             [--path-env PATH] [--log-dir DIR]
+python os_schedule_gen.py --name NAME --program PATH (--output-dir DIR | --stdout)
+                             [--time HH:MM] [--day DAY]... [--every-hour]
+                             [--every-minutes MINUTES] [--arg WORD]... [--env KEY=VAL]...
+                             [--target TARGET]... [--force] [--description TEXT]
+                             [--working-directory DIR] [--path-env PATH] [--log-dir DIR]
                              [--time-limit-minutes MINUTES] [--logon-type TYPE]
                              [--start-date YYYY-MM-DD]
 ```
 
 | Option | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `--name` | yes | — | `[A-Za-z0-9][A-Za-z0-9._-]*` only: a leading `-` or `.`, and `.` and `..`, are refused. The systemd unit basename, the launchd `Label`, the task `\<name>`, and every file name. |
-| `--time HH:MM` | yes | — | The 24-hour time it fires. |
-| `--day DAY` | no | none: every day | A `DAYS` member. Given, the schedule is weekly; omitted, daily. |
-| `--program PATH` | yes | — | The executable. |
+| `--name` | yes | n/a | `[A-Za-z0-9][A-Za-z0-9._-]*` only: a leading `-` or `.`, and `.` and `..`, are refused. The systemd unit basename, the launchd `Label`, the task `\<name>`, and every file name. |
+| `--time HH:MM` | conditional | n/a | The 24-hour time it fires. Required unless `--every-hour` or `--every-minutes` is given. |
+| `--day DAY` | no | none: every day | A `DAYS` member, repeatable (deduplicated and ordered). Given, the schedule is weekly or multi-day; omitted, daily. |
+| `--every-hour` | no | off | Fire every hour at `--time`'s minute (or `:00` when `--time` is omitted). Cannot be combined with `--day` or `--every-minutes`. |
+| `--every-minutes MINUTES` | no | none | Repeat every `1..1440` minutes. Cannot be combined with `--time`, `--day`, or `--every-hour`. Refused for `cron` unless it divides 60 or is whole hours dividing 24. |
+| `--program PATH` | yes | n/a | The executable. |
 | `--arg WORD` | no | none | One argument word, repeatable, in order. Write a word starting with `-` as `--arg=--mode`. |
-| `--output-dir DIR` | yes | — | Must already exist. |
+| `--env KEY=VAL` | no | none | Extra environment variable, repeatable, for `systemd`, `launchd`, and `cron` (refused for `task-xml`). Use `--path-env` for `PATH`. |
+| `--output-dir DIR` | mutually exclusive with `--stdout` | n/a | Directory the files are written into; created (with parents) if missing after validation passes. |
+| `--stdout` | mutually exclusive with `--output-dir` | off | Print rendered output to stdout instead of writing files (single-file output is raw; multi-file output adds `--- <name> ---` headers; Task XML is decoded from UTF-16). |
 | `--target` | no | all four | `task-xml`, `systemd`, `launchd` or `cron`; repeatable. |
 | `--force` | no | off | Overwrite files that already exist. |
 | `--description` | no | `Scheduled job <name>` | systemd `Description=` and the task's `Description`. |
 | `--working-directory DIR` | no | none | The working directory in every artifact; omitted, none is written and each scheduler uses its own default. Must be absolute, in the POSIX or the Windows sense, for every target; systemd and cron need a POSIX one. |
 | `--path-env PATH` | no | none: inherit | The job's `PATH` under systemd, launchd and cron, as the builders' `path_value`. |
 | `--log-dir DIR` | no | none | An absolute directory, for every target: launchd's `StandardOutPath` and `StandardErrorPath`, `<DIR>/<name>.out.log` and `.err.log`; omitted, both keys are left out. |
-| `--time-limit-minutes` | no | 180 | A whole number from 1 to 525600 (one year): the task's `ExecutionTimeLimit`, written `PT<n>M` as given rather than normalized, and systemd's `TimeoutStartSec`, in seconds. |
+| `--time-limit-minutes` | no | 240 | A whole number from 1 to 525600 (one year): the task's `ExecutionTimeLimit`, written `PT<n>M` as given rather than normalized, and systemd's `TimeoutStartSec`, in seconds. |
 | `--logon-type` | no | `S4U` | A `LOGON_TYPES` member; Task XML only. |
 | `--start-date` | no | today | `YYYY-MM-DD`: the task's `StartBoundary` date, "not before". |
 
@@ -179,9 +183,9 @@ executable and `--arg` its words, so the working directory is only ever the one
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Every file was written. |
+| 0 | Every file was written (or printed to `--stdout`). |
 | 1 | A destination already exists and `--force` was not given; nothing was written. |
-| 2 | Bad input: an option refused by the parser, a malformed `--time`, a name outside the set, a missing `--output-dir`, a relative `--working-directory` or `--log-dir`, a value holding a line break, or a value a builder refuses (named with its target and option). Also a file that could not be written; the files listed before it were. |
+| 2 | Bad input: an option refused by the parser, a malformed `--time`, a name outside the set, a non-directory `--output-dir`, a relative `--working-directory` or `--log-dir`, a value holding a line break, or a value a builder refuses (named with its target and option). Also a file or directory that could not be created or written; the files listed before it were. |
 
 ### Examples
 

@@ -25,7 +25,7 @@ from typing import Final
 #: The layout file, beside this module's ``src/`` folder.
 LAYOUT_FILE: Final = Path(__file__).resolve().parents[1] / "layout.json"
 #: The keys whose values are paths under the home a caller names.
-_PATH_KEYS: Final = frozenset({"data_dir", "signing_config"})
+_PATH_KEYS: Final = frozenset({"data_dir", "app_dir", "signing_config"})
 #: The keys whose values each name one file or folder inside a derived folder.
 _NAME_KEYS: Final = frozenset(
     {"app_name", "launchd_label", "grant_label", "executable"}
@@ -43,7 +43,11 @@ class RunPaths:
     """Every file and folder the runner's command line reads or writes, under one home."""
 
     data_dir: Path
+    #: The folder the app bundle installs into.
+    app_dir: Path
     app_bundle: Path
+    #: Where the bundle lived before `app_dir` moved it; equals `app_bundle` when unset.
+    legacy_bundle: Path
     logs_dir: Path
     grant_err_log: Path
     grant_dir: Path
@@ -66,15 +70,22 @@ class RunLayout:
     executable: str
     data_dir: str
     signing_config: str
+    #: The home-relative folder the app bundle installs into; None keeps it in the
+    #: data folder. An Applications folder is where macOS keeps an app record, and so
+    #: a Login Items row, for it.
+    app_dir: str | None = None
 
     def paths(self, home: Path) -> RunPaths:
         """Every path the runner's command line uses, derived under *home*."""
         data = home / self.data_dir
+        apps = home / self.app_dir if self.app_dir is not None else data
         logs = data / "logs"
         grant = data / "grant"
         return RunPaths(
             data_dir=data,
-            app_bundle=data / self.app_name,
+            app_dir=apps,
+            app_bundle=apps / self.app_name,
+            legacy_bundle=data / self.app_name,
             logs_dir=logs,
             grant_err_log=logs / "grant.err.log",
             grant_dir=grant,
@@ -89,8 +100,18 @@ class RunLayout:
 
 
 def layout_keys() -> frozenset[str]:
-    """The keys a layout file must hold: `RunLayout`'s field names, exactly."""
-    return frozenset(field.name for field in dataclasses.fields(RunLayout))
+    """The keys a layout file must hold: `RunLayout`'s fields that have no default."""
+    return frozenset(
+        field.name
+        for field in dataclasses.fields(RunLayout)
+        if field.default is dataclasses.MISSING
+    )
+
+
+def optional_layout_keys() -> frozenset[str]:
+    """The keys a layout file may omit: `RunLayout`'s fields with a default."""
+    every = frozenset(field.name for field in dataclasses.fields(RunLayout))
+    return every - layout_keys()
 
 
 def _read_object(path: Path) -> dict[str, object]:
@@ -112,7 +133,7 @@ def _check_keys(document: dict[str, object]) -> None:
     missing = sorted(expected - document.keys())
     if missing:
         raise LayoutError(f"the layout file is missing key(s): {', '.join(missing)}")
-    unknown = sorted(document.keys() - expected)
+    unknown = sorted(document.keys() - expected - optional_layout_keys())
     if unknown:
         raise LayoutError(f"the layout file has unknown key(s): {', '.join(unknown)}")
 

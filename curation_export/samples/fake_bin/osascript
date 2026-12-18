@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# A stand-in for osascript, for this samples folder's hand run ONLY: put first on PATH,
+# it answers curation_export's five read-only scripts (is Music running, track count,
+# track curation listing, playlist listing, and playlist track IDs) from four invented
+# tracks and three invented playlists, so the sample never reaches the real Music.app.
+# Any other script is refused, exit 1.
+set -euo pipefail
+
+# Invented library root; no file is read, since the tool only copies path strings.
+library='/music'
+
+# One track curation row: 19 tab-separated fields matching TRACK_CURATION_SCRIPT.
+track_row() {
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@"
+}
+
+# One playlist metadata row: 9 tab-separated fields matching PLAYLISTS_SCRIPT.
+playlist_row() {
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@"
+}
+
+track_rows() {
+    # Track 1: user-rated and favorited.
+    track_row A1B2C3D4E5F60001 101 \
+        "$library/Example Artist/Example Album/01 Opening.mp3" \
+        'Opening Signal' 'Example Artist' 'Example Artist' 'Example Album' \
+        1 1 2020 215000 80 user true false 0 computed false false
+    # Track 2: computed rating only (ignored), kept because Road Trip references it.
+    track_row A1B2C3D4E5F60002 102 \
+        "$library/Example Artist/Example Album/02 Interlude.mp3" \
+        'Quiet Interlude' 'Example Artist' 'Example Artist' 'Example Album' \
+        1 2 2020 180000 60 computed false false 0 computed false false
+    # Track 3: disliked with a user album rating.
+    track_row A1B2C3D4E5F60003 103 \
+        "$library/Second Ensemble/Night Sessions/01 Drift.mp3" \
+        'Night Drift' 'Second Ensemble' 'Second Ensemble' 'Night Sessions' \
+        1 1 2022 240000 0 computed false true 60 user false false
+    # Track 4: computed rating only and not in any playlist (excluded from export).
+    track_row A1B2C3D4E5F60004 104 \
+        "$library/Second Ensemble/Night Sessions/02 Plain.mp3" \
+        'Plain B-Side' 'Second Ensemble' 'Second Ensemble' 'Night Sessions' \
+        1 2 2022 195000 40 computed false false 0 computed false false
+    printf '\n'
+}
+
+playlist_rows() {
+    playlist_row 1001 F1B2C3D4E5F60001 'Road Trip' user false '' \
+        'Long drive picks' false false
+    playlist_row 1002 F1B2C3D4E5F60002 'Moods' folder false '' \
+        '' false false
+    playlist_row 1003 F1B2C3D4E5F60003 'Top Rated' user true F1B2C3D4E5F60002 \
+        'Highly rated tracks' true false
+    printf '\n'
+}
+
+playlist_tracks() {
+    case "${1:-}" in
+        F1B2C3D4E5F60001)
+            printf 'A1B2C3D4E5F60001\nA1B2C3D4E5F60002\n\n'
+            ;;
+        F1B2C3D4E5F60003)
+            printf 'A1B2C3D4E5F60001\n\n'
+            ;;
+        *)
+            printf 'fake osascript: unknown playlist persistent ID\n' >&2
+            exit 1
+            ;;
+    esac
+}
+
+case "${2:-}" in
+    'application "Music" is running') printf 'true\n' ;;
+    *'return count of tracks of library playlist 1'*) printf '4\n' ;;
+    *'rating kind of tracks'*) track_rows ;;
+    *'every user playlist whose special kind is none'*) playlist_rows ;;
+    *'persistent ID of every track of ceTargetPlaylist'*) playlist_tracks "${5:-}" ;;
+    *)
+        printf 'fake osascript: not a script this sample answers\n' >&2
+        exit 1
+        ;;
+esac

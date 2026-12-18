@@ -1,0 +1,25 @@
+{
+  "title": "sample status",
+  "heading": "sample",
+  "built": "2026-11-30T12:00:00+00:00",
+  "items": [
+    {
+      "cls": "warn",
+      "label": "Believed",
+      "target": "lab_bench",
+      "text": "parse_header <heap-overflow> & \"quoted\"",
+      "when": "2026-11-30T11:00:00+00:00"
+    },
+    {
+      "cls": "info",
+      "label": "Not installed",
+      "target": null,
+      "text": "the month-end agent",
+      "when": null
+    }
+  ],
+  "rows": [
+    {"name": "lab_bench", "waiting": "7", "last_run": "2026-11-29T12:00:00+00:00"},
+    {"name": "lab_tool", "waiting": "0", "last_run": null}
+  ]
+}

@@ -148,6 +148,27 @@ class AgentAndAppTest(StatusCase):
         self.kit.tools.missing.add("codesign")
         self.assert_one_reason(_CANNOT, "codesign")
 
+    def test_a_legacy_copy_in_the_data_folder_needs_attention(self) -> None:
+        contents = self.kit.paths.legacy_bundle / "Contents"
+        contents.mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<plist version="1.0"><dict><key>CFBundleIdentifier</key>'
+            b"<string>local.listensmith.scrobbler</string></dict></plist>"
+        )
+        self.assert_one_reason(
+            _ATTENTION, "earlier copy", str(self.kit.paths.legacy_bundle)
+        )
+
+    def test_without_app_dir_no_legacy_reason_is_added(self) -> None:
+        layout = dataclasses.replace(self.kit.layout, app_dir=None)
+        paths = layout.paths(self.kit.home)
+        exe = paths.app_bundle / "Contents" / "MacOS" / "scrobbler"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(fx.BUILT_BYTES)
+        report = scrob_status.gather_status(self.kit.host, layout)
+        self.assertEqual((report.reasons, report.exit_code), ((), 0))
+
 
 class StatusFileTest(StatusCase):
     """status.json: missing, unreadable, or naming a problem."""

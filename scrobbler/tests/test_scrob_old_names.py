@@ -1,12 +1,13 @@
 """scrob_agent: after the swap, a copy of the app left under an earlier name is removed.
 
-Split from test_scrob_agent.py, whose `AgentCase` kit (every tool and launchd a fake, the
-swap logged) these tests share. The case-only rename is reproduced on a real temporary
+Reuses `AgentCase` from `test_scrob_agent.py` (every tool and launchd is a fake, with the
+swap logged). The case-only rename is reproduced on a real temporary
 folder where its volume ignores case, and through an injected identity seam everywhere.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import plistlib
 import sys
 import unittest
@@ -54,10 +55,15 @@ class OldNameSweepTest(AgentCase):
         bare = self.put_app("Bare.app", None)
         broken = self.put_app("Broken.app", None)
         (broken / "Contents" / "Info.plist").write_bytes(b"not a plist")
+        bad_xml = self.put_app("BadXml.app", None)
+        (bad_xml / "Contents" / "Info.plist").write_bytes(
+            b"<?xml version='1.0'?><plist><dict>"
+        )
         self.app_starts()
         self.assertEqual(self.install(), 0)
         self.assertTrue(bare.is_dir())
         self.assertTrue(broken.is_dir())
+        self.assertTrue(bad_xml.is_dir())
 
     def test_a_symlinked_app_folder_is_never_followed(self) -> None:
         target = Path(self.kit.host.home) / "elsewhere.app"
@@ -72,21 +78,35 @@ class OldNameSweepTest(AgentCase):
         self.assertTrue(link.is_symlink())
         self.assertTrue(target.is_dir())
 
+    def test_the_current_names_legacy_copy_is_left_for_retire_legacy(self) -> None:
+        # Same bundle id and current name in data_dir: not an earlier name, so
+        # remove_earlier_copies must leave it for retire_legacy after confirm_started.
+        legacy = self.put_app(self.kit.layout.app_name, self.kit.layout.bundle_id)
+        scrob_agent.remove_earlier_copies(
+            self.kit.host, self.kit.layout, self.kit.paths
+        )
+        self.assertTrue(legacy.is_dir())
+
     @unittest.skipUnless(fx.CASE_INSENSITIVE_TMP, fx.CASE_SENSITIVE_REASON)
     def test_an_earlier_name_differing_only_in_case_is_upgraded_not_removed(
         self,
     ) -> None:
         # The regression: on a case-insensitive volume the swap exchanged into the old
         # entry, which kept its old spelling; the sweep compared spellings, judged the
-        # new app an earlier copy and removed it, and install exited 1.
-        final = self.kit.paths.app_bundle
+        # new app an earlier copy and removed it, and install exited 1. Tested with
+        # app_dir=None so the bundle and sweep share data_dir.
+        layout = dataclasses.replace(self.kit.layout, app_dir=None)
+        paths = layout.paths(self.kit.home)
+        final = paths.app_bundle
         # Only the stem's case differs, as in the real rename; `.app` stays as globbed.
         old_name = final.stem.swapcase() + final.suffix
-        self.put_app(old_name, self.kit.layout.bundle_id)
+        self.put_app(old_name, layout.bundle_id)
         self.app_starts()
-        self.assertEqual(self.install(), 0)
-        self.assertEqual(self.executable().read_bytes(), fx.BUILT_BYTES)
-        data = self.kit.paths.data_dir.iterdir()
+        self.assertEqual(scrob_agent.install(self.kit.host, layout), 0)
+        self.assertEqual(
+            (final / "Contents" / "MacOS" / "scrobbler").read_bytes(), fx.BUILT_BYTES
+        )
+        data = paths.data_dir.iterdir()
         apps = [p.name for p in data if p.suffix.casefold() == final.suffix]
         self.assertEqual(apps, [final.name])
 

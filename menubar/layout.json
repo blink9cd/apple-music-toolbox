@@ -1,0 +1,16 @@
+{
+  "version": "0.1.0",
+  "bundle_id": "local.apple-music-toolbox.menubar",
+  "launchd_label": "local.apple-music-toolbox.menubar",
+  "display_name": "Apple Music Toolbox",
+  "app_name": "Apple Music Toolbox.app",
+  "executable": "apple-music-toolbox-menubar",
+  "app_dir": "Applications",
+  "data_dir": "Library/Application Support/apple_music_toolbox/menubar",
+  "settings_file": "Library/Application Support/apple_music_toolbox/menubar/settings.json",
+  "signing_config": ".config/swift_gate/signing.toml",
+  "launch_agents_dir": "Library/LaunchAgents",
+  "scrobbler_label": "local.listensmith.scrobbler",
+  "curation_label": "local.music-curation-export.daily",
+  "backup_label": "local.music-backup-check.daily"
+}

@@ -132,7 +132,7 @@ public struct ScrobblerConfig: Equatable, Sendable {
     return port
   }
 
-  /// `key` when it is a plain name of letters, digits and underscores; `unnamedKey` else.
+  /// `key` when it is a plain name of letters, digits, and underscores; `unnamedKey` otherwise.
   static func reportableKey(_ key: String) -> String {
     let plain = key.utf8.allSatisfy { byte in
       byte == UInt8(ascii: "_") || (byte < 0x80 && Character(Unicode.Scalar(byte)).isLetter)

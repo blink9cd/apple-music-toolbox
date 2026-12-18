@@ -28,7 +28,7 @@ from _fixtures import (
 )
 
 import swgate_stages
-from swgate_model import GateOptions, ParseError, Subject
+from swgate_model import Configured, GateOptions, GateResult, ParseError, Subject
 
 # What SwiftPM prints while another of its processes holds the package's lock.
 _LOCK_WAIT = (
@@ -433,6 +433,44 @@ class ManifestCleanupTests(_StageCase):
         result = self.gate(runner)
         self.assertEqual(result.returncode, 1)
         self.assertTrue(self.scratch.exists())
+
+
+class SignProductPathSafetyTests(_StageCase):
+    """_sign_products refuses unsafe executable names and escaping symlinks."""
+
+    def _sign(self, bin_dir: Path, names: Sequence[str]) -> GateResult:
+        runner = self.runner(outcomes=[("--show-bin-path", 0, f"{bin_dir}\n")])
+        ctx = swgate_stages.StageContext(
+            Subject(self.root, ()), self.opts, runner, self.scratch, runner
+        )
+        return swgate_stages._sign_products(
+            ctx, names, Configured("Developer ID: Fake"), GateResult(0, "")
+        )
+
+    def test_unsafe_executable_name_is_refused_in_sign_products(self) -> None:
+        bin_dir = self.scratch / "debug"
+        bin_dir.mkdir(parents=True)
+        result = self._sign(bin_dir, ("../escape",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unsafe executable name", result.detail)
+
+    def test_bin_dir_symlink_pointing_outside_is_refused(self) -> None:
+        bin_dir = self.scratch / "debug"
+        bin_dir.mkdir(parents=True)
+        outside = self.scratch.parent / "secret_bin"
+        write(outside, "bin")
+        (bin_dir / "tool").symlink_to(outside)
+        result = self._sign(bin_dir, ("tool",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no built product tool", result.detail)
+
+    def test_escaping_copy_destination_is_refused(self) -> None:
+        bin_dir = self.scratch / "debug"
+        write(bin_dir / "tool", "bin")
+        with mock.patch.object(Path, "is_relative_to", side_effect=[True, False]):
+            result = self._sign(bin_dir, ("tool",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unsafe copy destination", result.detail)
 
 
 if __name__ == "__main__":

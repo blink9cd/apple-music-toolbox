@@ -191,11 +191,15 @@ class FakeTools:
     #: What ``codesign -d -r-`` answers: its exit, and the designated line on stdout.
     display_rc: int = 0
     display_output: str = f"designated => {FAKE_REQUIREMENT}\n"
+    #: What ``lsregister`` answers.
+    lsregister_rc: int = 0
     #: Tools that cannot be run at all.
     missing: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
     #: Each git call's bound, in call order.
     git_timeouts: list[float] = field(default_factory=list)
+    #: Each lsregister call's bound, in call order.
+    lsregister_timeouts: list[float] = field(default_factory=list)
 
     def run(
         self, argv: Sequence[str], *, cwd: Path, timeout: float
@@ -205,12 +209,16 @@ class FakeTools:
         self.calls.append(args)
         if args[0] == "git":
             self.git_timeouts.append(timeout)
+        if args[0] == "lsregister":
+            self.lsregister_timeouts.append(timeout)
         if args[0] in self.missing:
             raise FileNotFoundError(args[0])
         if args[0] == "git":
             return self._git(args, cwd)
         if args[0] == "swift":
             return self._swift(args)
+        if args[0] == "lsregister":
+            return self._lsregister(args)
         return self._codesign(args)
 
     def _repo_of(self, folder: Path) -> Path | None:
@@ -248,6 +256,11 @@ class FakeTools:
         product.write_bytes(BUILT_BYTES)
         product.chmod(0o755)
         return done(args, 0)
+
+    def _lsregister(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        """LaunchServices registration, answering the scripted exit."""
+        self.log.append(f"lsregister {args[1]} {Path(args[2]).name}")
+        return done(args, self.lsregister_rc)
 
     def _codesign(self, args: list[str]) -> subprocess.CompletedProcess[str]:
         """Sign, display or verify, answering the scripted exit and output."""

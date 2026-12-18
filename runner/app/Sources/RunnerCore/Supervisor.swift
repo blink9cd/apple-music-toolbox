@@ -27,10 +27,12 @@ public struct Launch: Equatable, Sendable {
 /// Runs one allowlisted script under its interpreter and returns the runner's exit code.
 public enum Supervisor {
   /// Parse the launch's arguments, verify the bundle, load and check the allowlist, spawn
-  /// `[python, script] + rest` with the launch's environment scrubbed to what a child may
-  /// have (`ChildEnvironment`), wait, and map the child's status. The self-check runs
-  /// before the allowlist is read, because only a verified bundle's Info.plist is trusted.
-  /// Each refusal or failure is one `report("ERROR: ...")` line and its exit code.
+  /// `[python, "-s", script] + rest` with the launch's environment scrubbed to what a child
+  /// may have (`ChildEnvironment`), wait, and map the child's status. The `-s` flag blocks
+  /// user site-packages so a caller-supplied `HOME` cannot inject `.pth` files or modules.
+  /// The self-check runs before the allowlist is read, because only a verified bundle's
+  /// Info.plist is trusted. Each refusal or failure is one `report("ERROR: ...")` line and
+  /// its exit code.
   public static func run(
     _ launch: Launch, allowlist: () -> Allowlist?, selfCheck: () -> Bool,
     spawner: any Spawner, report: (String) -> Void
@@ -41,7 +43,7 @@ public enum Supervisor {
       guard let list = allowlist() else { throw .allowlistUnreadable }
       try list.check(python: call.python, script: call.script)
       let pid = try spawner.spawn(
-        [call.python, call.script] + call.rest,
+        [call.python, "-s", call.script] + call.rest,
         environment: ChildEnvironment.scrub(launch.environment))
       return ExitStatus.code(waitStatus: spawner.wait(pid))
     } catch {

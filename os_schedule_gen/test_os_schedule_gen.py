@@ -4,14 +4,11 @@
 Why this file is thin
 ---------------------
 The suites live one level down, in the ``tests/`` grouped-suite dir (see
-``tool_subdirs/tool_subdirs.md``). They were put there rather than compressed into one file:
-this library's cases arrived from the sweep's suite at 504 lines against a 500-line
-bar, and shaving four lines of explanatory prose to fit would trade reviewability for
-a mechanical measurement -- the exact trade the bar exists to prevent.
+``tool_subdirs/tool_subdirs.md``), grouped by concern so each file stays easy to read.
 
-``python_gate`` pairs a suite with its subject by name, and this folder still holds
-exactly ``test_os_schedule_gen.py`` beside ``os_schedule_gen.py``, so the
-pairing rule is untouched and no exemption is needed. Coverage flows the same way: the
+This folder holds a single top-level ``test_os_schedule_gen.py`` beside
+``os_schedule_gen.py``, so a runner pairing each subject with one test file picks up
+every nested suite automatically. Coverage flows the same way: the
 nested suites are loaded from here, so they are measured under this one
 ``coverage run``.
 
@@ -20,7 +17,7 @@ The floor below is the point of the file
 An empty ``unittest.TestLoader.discover`` is a PASSING run -- ``Ran 0 tests``, exit 0. So
 a renamed suite dir, a discovery pattern that stops matching, or an import that quietly
 fails would turn this aggregator into a green no-op gating nothing at all, while
-``python_gate`` reported a healthy pair. Per-file floors are the guard, keyed to the
+a test runner reported a healthy pair. Per-file floors are the guard, keyed to the
 FILE SET: a suite module added later arrives unfloored LOUDLY rather than being absorbed
 into a combined total, which a gain elsewhere can mask."""
 
@@ -58,6 +55,7 @@ sys.path.insert(0, str(_SUITE_DIR))
 _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_builder_keywords.py": 18,
     "test_cli.py": 26,
+    "test_cli_extended.py": 16,
     "test_daily_forms.py": 9,
     "test_hostile_args.py": 10,
     "test_hostile_values.py": 11,
@@ -113,7 +111,7 @@ class AggregatorReachesTheGroupedSuitesTest(unittest.TestCase):
         A guard calling ``_discovered()`` directly shares its subject's failure mode:
         deleting or renaming ``load_tests`` stops every grouped suite running in the real
         invocation, while such a guard re-derives the same count fresh off disk and stays
-        green. ``loadTestsFromModule`` is what a bare run and ``python_gate`` actually use,
+        green. ``loadTestsFromModule`` is what a bare run and coverage runner actually use,
         and it honors the ``load_tests`` protocol, so this depends on that wiring.
 
         The two populations are counted APART, never summed: a single total carries the

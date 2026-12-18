@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# A stand-in for tmutil, for this samples folder's hand run ONLY: put first on PATH,
+# it answers backup_check's three read-only subcommands (isexcluded -X, destinationinfo -X,
+# and latestbackup) with deterministic XML plists and today's backup timestamp so the sample
+# never reaches the real Time Machine daemon. Any other subcommand is refused, exit 1.
+set -euo pipefail
+
+emit_isexcluded() {
+    printf '%s\n' \
+        '<?xml version="1.0" encoding="UTF-8"?>' \
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+        '<plist version="1.0">' \
+        '<array>' \
+        '    <dict>' \
+        '        <key>Path</key>' \
+        '        <string>/sample</string>' \
+        '        <key>IsExcluded</key>' \
+        '        <integer>0</integer>' \
+        '    </dict>' \
+        '</array>' \
+        '</plist>'
+}
+
+emit_destinationinfo() {
+    printf '%s\n' \
+        '<?xml version="1.0" encoding="UTF-8"?>' \
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+        '<plist version="1.0">' \
+        '<dict>' \
+        '    <key>Destinations</key>' \
+        '    <array>' \
+        '        <dict>' \
+        '            <key>Kind</key>' \
+        '            <string>Local</string>' \
+        '            <key>MountPoint</key>' \
+        '            <string>/Volumes/SampleBackup</string>' \
+        '            <key>Name</key>' \
+        '            <string>SampleBackup</string>' \
+        '        </dict>' \
+        '    </array>' \
+        '</dict>' \
+        '</plist>'
+}
+
+case "${1:-}" in
+    isexcluded)
+        if [[ "${2:-}" != "-X" || "${3:-}" != "--" || -z "${4:-}" ]]; then
+            printf 'fake tmutil: expected isexcluded -X -- <path>\n' >&2
+            exit 1
+        fi
+        emit_isexcluded
+        ;;
+    destinationinfo)
+        if [[ "${2:-}" != "-X" ]]; then
+            printf 'fake tmutil: expected destinationinfo -X\n' >&2
+            exit 1
+        fi
+        emit_destinationinfo
+        ;;
+    latestbackup)
+        printf '/Volumes/SampleBackup/%s-000000.backup\n' "$(date +%Y-%m-%d)"
+        ;;
+    *)
+        printf 'fake tmutil: unsupported subcommand\n' >&2
+        exit 1
+        ;;
+esac

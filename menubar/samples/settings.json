@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "menubar_script": "~/apple-music-toolbox/menubar/menubar.py",
+  "python": "/usr/local/bin/python3",
+  "scrobbler_log": "~/Library/Application Support/listensmith/scrobbler/logs/err.log",
+  "state_file": "~/Library/Application Support/apple_music_toolbox/menubar/state.json",
+  "status_html": "~/Library/Application Support/apple_music_toolbox/menubar/status.html",
+  "watch_paths": [
+    "~/Library/Application Support/listensmith/scrobbler/state/status.json",
+    "~/Library/Application Support/apple_music_toolbox/backup_check/status.json",
+    "~/Library/Application Support/apple_music_toolbox/curation_export/config.json"
+  ]
+}

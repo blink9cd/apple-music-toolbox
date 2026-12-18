@@ -10,7 +10,7 @@
 	<string>local.apple-music-toolbox.runner.grant</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>&lt;home&gt;/Library/Application Support/apple_music_toolbox/runner/Apple Music Toolbox Runner.app/Contents/MacOS/runner</string>
+		<string>&lt;home&gt;/Applications/Apple Music Toolbox Runner.app/Contents/MacOS/runner</string>
 		<string>--python</string>
 		<string>&lt;venv&gt;/bin/python</string>
 		<string>--script</string>

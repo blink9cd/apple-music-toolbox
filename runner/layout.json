@@ -7,5 +7,6 @@
   "app_name": "Apple Music Toolbox Runner.app",
   "executable": "runner",
   "data_dir": "Library/Application Support/apple_music_toolbox/runner",
+  "app_dir": "Applications",
   "signing_config": ".config/swift_gate/signing.toml"
 }

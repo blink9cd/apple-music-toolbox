@@ -35,6 +35,17 @@ _OLD_BYTES = b"the earlier install\n"
 _DEAD_WORK = (f".staging-{fx.DEAD_PID}", f".old-{fx.DEAD_PID}-x")
 #: The swap itself, kept before each test logs it.
 _REAL_SWAP = scrob_agent.swap_in
+#: The step log of a first install, in order; an upgrade inserts a bootout before swap.
+_FIRST_LOG = (
+    "git",
+    "build",
+    "sign",
+    "verify",
+    "swap",
+    "lsregister -f Listensmith Scrobbler.app",
+    "bootout",
+    "bootstrap",
+)
 
 
 class AgentCase(unittest.TestCase):
@@ -98,34 +109,19 @@ class InstallOrderTest(AgentCase):
         self.executable().write_bytes(_OLD_BYTES)
         self.app_starts()
         self.assertEqual(self.install(), 0)
-        self.assertEqual(
-            self.kit.log,
-            [
-                "git",
-                "build",
-                "sign",
-                "verify",
-                "bootout",
-                "swap",
-                "bootout",
-                "bootstrap",
-            ],
-        )
+        self.assertEqual(self.kit.log, [*_FIRST_LOG[:4], "bootout", *_FIRST_LOG[4:]])
         self.assertEqual(self.executable().read_bytes(), fx.BUILT_BYTES)
         self.assertIn("Automation", self.kit.out.getvalue())
 
     def test_a_first_install_has_no_agent_to_stop(self) -> None:
         self.app_starts()
         self.assertEqual(self.install(), 0)
-        self.assertEqual(
-            self.kit.log,
-            ["git", "build", "sign", "verify", "swap", "bootout", "bootstrap"],
-        )
+        self.assertEqual(self.kit.log, list(_FIRST_LOG))
 
     def test_the_verify_is_strict_and_on_the_staged_bundle(self) -> None:
         self.app_starts()
         self.install()
-        verify = self.kit.tools.calls[-1]
+        verify = next(c for c in self.kit.tools.calls if "--verify" in c)
         self.assertEqual(
             verify[:4], ["codesign", "--verify", "--strict", "--verbose=2"]
         )
@@ -137,9 +133,9 @@ class InstallOrderTest(AgentCase):
         self.install()
         names = sorted(path.name for path in self.kit.paths.data_dir.iterdir())
         # The scratch folder stays: it is SwiftPM's incremental build cache.
-        self.assertEqual(
-            names, [".scratch", "Listensmith Scrobbler.app", "logs", "state"]
-        )
+        self.assertEqual(names, [".scratch", "logs", "state"])
+        apps = sorted(path.name for path in self.kit.paths.app_dir.iterdir())
+        self.assertEqual(apps, ["Listensmith Scrobbler.app"])
 
     def test_the_plist_runs_the_installed_app_from_the_data_folder(self) -> None:
         self.app_starts()
@@ -472,7 +468,9 @@ class UninstallTest(AgentCase):
             self.kit.paths.signing_config,
         ):
             self.assertTrue(kept.is_file(), kept)
-        self.assertIn("kept", self.kit.out.getvalue())
+        said = self.kit.out.getvalue()
+        self.assertIn(f"kept the app in {self.kit.paths.app_dir}", said)
+        self.assertIn(str(self.kit.paths.data_dir), said)
 
 
 if __name__ == "__main__":

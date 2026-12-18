@@ -2,6 +2,23 @@
 
 Notable changes to this project, newest first.
 
+## 0.6.0 - 2026-12-17
+
+### Added
+
+- `curation_export`: exports Music.app track curation (star ratings, favorites, dislikes,
+  and album-level curation) and non-special user playlists to a self-contained dated JSON
+  snapshot, with optional daily LaunchAgent scheduling through `runner`.
+- `backup_check`: checks watched music folders for iCloud Drive offloaded files, Time
+  Machine exclusions, configured destinations, and optional backup recency, with optional
+  daily LaunchAgent scheduling through `runner`.
+- `menubar`: optional macOS 14+ SwiftPM menu-bar tray (`Apple Music Toolbox.app`) with a
+  four-tab in-app HTML status window monitoring `scrobbler`, `curation_export`,
+  `backup_check`, and `runner`.
+- `runner`: embeds a pre-rendered app icon (`AppIcon.icns`) beside its SVG drawings (reused
+  by `menubar`), and `scrobbler` also ships a pre-rendered `AppIcon.icns`. Inkscape is no
+  longer required during `build` or `install` unless regenerating icons from edited SVGs.
+
 ## 0.5.0 - 2026-12-06
 
 ### Added

@@ -18,8 +18,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-# nested_checkout tells another checkout's top by its .git entry, so a walk rooted at the
-# primary checkout never gates a session worktree's packages as this tree's own.
+# nested_checkout tells another checkout's top by its .git entry, so a walk rooted at a
+# checkout never gates a nested worktree's packages as this tree's own.
 for _lib in ("venv_prune", "nested_checkout"):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / _lib))
 

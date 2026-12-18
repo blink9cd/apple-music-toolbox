@@ -169,6 +169,28 @@ class BuildIcnsTest(IconCase):
         self.assertFalse(stale.exists())
 
 
+class RenderPngTest(IconCase):
+    """render_png: one SVG drawn once at a side the caller names, through the seam."""
+
+    def test_render_png_asks_for_the_side(self) -> None:
+        png = self.out / "menu.png"
+        answered = app_icon.render_png(self.svg, png, side=36, run=self.fake.run)
+        self.assertEqual(answered, png)
+        (render,) = self.fake.calls
+        self.assertEqual(render[:3], [_INKSCAPE, str(self.svg), "--export-type=png"])
+        self.assertIn("--export-width=36", render)
+        self.assertIn("--export-height=36", render)
+        self.assertIn(f"--export-filename={png}", render)
+        self.assertTrue(png.is_file())
+
+    def test_a_failed_render_raises_build_failed(self) -> None:
+        self.fake.fail("inkscape")
+        with self.assertRaisesRegex(app_bundle.BuildFailed, "^inkscape failed"):
+            app_icon.render_png(
+                self.svg, self.out / "menu.png", side=36, run=self.fake.run
+            )
+
+
 class SmallDrawingTest(IconCase):
     """A second SVG supplies the images of 32 pixels or fewer."""
 
@@ -271,6 +293,52 @@ class LiveIconTest(unittest.TestCase):
         for small in (False, True):
             with self.subTest(small=small), tempfile.TemporaryDirectory() as folder:
                 self.assert_round_trip(Path(folder), small=small)
+
+
+class PrebuiltIcnsTest(IconCase):
+    """A sibling AppIcon.icns is copied directly unless use_prebuilt=False."""
+
+    def test_copies_sibling_prebuilt_icns_without_running_tools(self) -> None:
+        prebuilt = self.svg.with_name(app_icon.ICNS_NAME)
+        prebuilt.write_bytes(b"icns-prebuilt-bytes")
+        out = app_icon.build_icns(self.svg, self.out, run=_no_other_tool)
+        self.assertEqual(out, self.out / app_icon.ICNS_NAME)
+        self.assertEqual(out.read_bytes(), b"icns-prebuilt-bytes")
+
+    def test_keeps_sibling_prebuilt_icns_in_place_when_out_dir_matches(self) -> None:
+        prebuilt = self.svg.with_name(app_icon.ICNS_NAME)
+        prebuilt.write_bytes(b"icns-in-place")
+        out = app_icon.build_icns(self.svg, self.svg.parent, run=_no_other_tool)
+        self.assertEqual(out, prebuilt)
+        self.assertEqual(out.read_bytes(), b"icns-in-place")
+
+    def test_use_prebuilt_false_ignores_sibling_and_runs_tools(self) -> None:
+        prebuilt = self.svg.with_name(app_icon.ICNS_NAME)
+        prebuilt.write_bytes(b"icns-stale-bytes")
+        out = app_icon.build_icns(
+            self.svg, self.out, run=self.fake.run, use_prebuilt=False
+        )
+        self.assertEqual(out, self.out / app_icon.ICNS_NAME)
+        self.assertNotEqual(out.read_bytes(), b"icns-stale-bytes")
+        self.assertTrue(any(_INKSCAPE in call for call in self.fake.calls))
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    def test_symlink_prebuilt_icns_raises_build_failed(self) -> None:
+        target = self.svg.with_name("elsewhere.icns")
+        target.write_bytes(b"icns-elsewhere")
+        prebuilt = self.svg.with_name(app_icon.ICNS_NAME)
+        prebuilt.symlink_to(target)
+        with self.assertRaisesRegex(app_bundle.BuildFailed, "symlink"):
+            app_icon.build_icns(self.svg, self.out, run=_no_other_tool)
+
+    def test_prebuilt_copy_oserror_raises_build_failed(self) -> None:
+        prebuilt = self.svg.with_name(app_icon.ICNS_NAME)
+        prebuilt.write_bytes(b"icns-prebuilt-bytes")
+        with (
+            mock.patch.object(shutil, "copyfile", side_effect=PermissionError("nope")),
+            self.assertRaisesRegex(app_bundle.BuildFailed, "copy AppIcon.icns failed"),
+        ):
+            app_icon.build_icns(self.svg, self.out, run=_no_other_tool)
 
 
 if __name__ == "__main__":
