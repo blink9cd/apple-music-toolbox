@@ -1,0 +1,27 @@
+{
+  "listen_type": "single",
+  "payload": [
+    {
+      "listened_at": 1793000000,
+      "track_metadata": {
+        "artist_name": "Harbor Watch Weekly",
+        "track_name": "Episode 42: Foghorn Calibration",
+        "release_name": "North Pier Audio",
+        "additional_info": {
+          "submission_client": "podcasts_adapter",
+          "submission_client_version": "0.1.0",
+          "media_player": "Podcasts",
+          "duration_ms": 2400000,
+          "duration_played_ms": 1800000,
+          "ls_source": "catalog",
+          "ls_media_type": "podcast",
+          "ls_play_id": "4c7b9a1e-8d2f-4e6a-9b3c-5d1e2f3a4b5c",
+          "ls_piece": 1,
+          "ls_catalog_provider": "apple_podcasts",
+          "ls_catalog_id": "1000000000001",
+          "ls_artwork_url": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/00/00/00/example.jpg/1200x1200bb.jpg"
+        }
+      }
+    }
+  ]
+}

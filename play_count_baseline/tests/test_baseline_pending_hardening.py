@@ -49,6 +49,8 @@ class PendingHardeningTest(unittest.TestCase):
         self.state_dir = self.root / "state"
         self.token_path = self.root / "token"
         self.token_path.write_text(_FAKE_TOKEN + "\n", encoding="utf-8", newline="\n")
+        if os.name == "posix":
+            os.chmod(self.token_path, 0o600)
 
     def test_submit_refuses_non_dir_pending_and_oversized_or_symlink_pending(
         self,

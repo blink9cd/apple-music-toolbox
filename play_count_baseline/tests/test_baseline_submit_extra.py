@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import email.message
+import http.client
 import io
 import json
 import os
@@ -58,8 +59,8 @@ class _FakeResponse:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, amt: int | None = None) -> bytes:
+        return self._body if amt is None else self._body[:amt]
 
 
 class SubmitExtraTest(unittest.TestCase):
@@ -73,6 +74,8 @@ class SubmitExtraTest(unittest.TestCase):
         self.state_dir = self.root / "state"
         self.token_path = self.root / "token"
         self.token_path.write_text(_FAKE_TOKEN + "\n", encoding="utf-8", newline="\n")
+        if os.name == "posix":
+            os.chmod(self.token_path, 0o600)
 
     def test_resolve_store_port_non_dict_returns_default(self) -> None:
         home = self.root / "home"
@@ -120,6 +123,115 @@ class SubmitExtraTest(unittest.TestCase):
         ):
             status_503, text_503 = bs.real_post(url, headers, b"{}", 5.0)
         self.assertEqual((status_503, text_503), (503, ""))
+
+    def test_real_post_refuses_redirects_and_caps_response_reads(self) -> None:
+        url = "http://127.0.0.1:47831/1/submit-baseline"
+        headers = {"Authorization": f"Token {_FAKE_TOKEN}"}
+
+        # 1) build_opener receives a redirect handler that refuses every redirect.
+        captured_handlers: list[bs.urllib.request.BaseHandler] = []
+        real_build_opener = bs.urllib.request.build_opener
+
+        def spy_build_opener(
+            *handlers: bs.urllib.request.BaseHandler,
+        ) -> mock.Mock:
+            captured_handlers.extend(handlers)
+            opener = mock.Mock()
+            opener.open.return_value = _FakeResponse(200, b"x" * (65536 + 500))
+            return opener
+
+        with mock.patch.object(
+            bs.urllib.request, "build_opener", side_effect=spy_build_opener
+        ):
+            status, text = bs.real_post(url, headers, b"{}", 5.0)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(text), 65536)
+
+        redirect_handlers = [
+            h
+            for h in captured_handlers
+            if isinstance(h, bs.urllib.request.HTTPRedirectHandler)
+        ]
+        self.assertEqual(len(redirect_handlers), 1)
+        req = bs.urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
+        redirect_headers = http.client.HTTPMessage()
+        redirect_headers["Location"] = "http://198.51.100.1/steal"
+        self.assertIsNone(
+            redirect_handlers[0].redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                redirect_headers,
+                "http://198.51.100.1/steal",
+            )
+        )
+
+        # Confirm the built opener routes every redirect status only to _NoRedirectHandler.
+        built = real_build_opener(*captured_handlers)
+        self.assertIsInstance(built, bs.urllib.request.OpenerDirector)
+        handle_error: dict[str, dict[int, list[object]]] = getattr(
+            built, "handle_error"
+        )
+        for redirect_code in (301, 302, 303, 307, 308):
+            handlers_for_code = handle_error["http"].get(redirect_code, [])
+            self.assertEqual(len(handlers_for_code), 1)
+            self.assertIsInstance(handlers_for_code[0], bs._NoRedirectHandler)
+
+        # 2) HTTPError body read is also capped at 64 KiB.
+        big_err = urllib.error.HTTPError(
+            url,
+            500,
+            "Server Error",
+            email.message.Message(),
+            io.BytesIO(b"e" * (65536 + 500)),
+        )
+        err_opener = mock.Mock()
+        err_opener.open.side_effect = big_err
+        with mock.patch.object(
+            bs.urllib.request, "build_opener", return_value=err_opener
+        ):
+            status_500, text_500 = bs.real_post(url, headers, b"{}", 5.0)
+        self.assertEqual(status_500, 500)
+        self.assertEqual(len(text_500), 65536)
+
+    def test_read_token_rejects_control_chars_and_unsafe_posix_metadata(self) -> None:
+        # Control characters inside the token are rejected cleanly instead of reaching HTTP headers.
+        for bad_token in (
+            f"{_FAKE_TOKEN}\r\nX-Injected: 1",
+            f"{_FAKE_TOKEN}\nsecond-line",
+            f"{_FAKE_TOKEN}\x00tail",
+            f"{_FAKE_TOKEN}\ttab",
+            f"{_FAKE_TOKEN}\x7fdel",
+        ):
+            with self.subTest(bad_token=repr(bad_token)):
+                bad_path = self.root / "bad_token"
+                bad_path.write_text(bad_token + "\n", encoding="utf-8", newline="\n")
+                if os.name == "posix":
+                    os.chmod(bad_path, 0o600)
+                self.assertIsNone(bs._read_token(bad_path))
+                res = bs.submit_baseline(
+                    _doc(),
+                    state_dir=self.state_dir,
+                    token_path=bad_path,
+                    port=bs.DEFAULT_STORE_PORT,
+                    post=_ok_post,
+                )
+                self.assertFalse(res.submitted)
+                self.assertIsNotNone(res.error)
+
+        if sys.platform != "win32":
+            # Group/world-readable token file is refused.
+            loose_path = self.root / "loose_token"
+            loose_path.write_text(_FAKE_TOKEN + "\n", encoding="utf-8", newline="\n")
+            os.chmod(loose_path, 0o644)
+            self.assertIsNone(bs._read_token(loose_path))
+
+            # Private 0600 token owned by another user is refused.
+            os.chmod(loose_path, 0o600)
+            self.assertEqual(bs._read_token(loose_path), _FAKE_TOKEN)
+            with mock.patch.object(os, "getuid", return_value=-1):
+                self.assertIsNone(bs._read_token(loose_path))
 
     @unittest.skipIf(sys.platform == "win32", "POSIX uid/chmod checks only")
     def test_ensure_private_dir_foreign_owner_and_chmod_tightening(self) -> None:

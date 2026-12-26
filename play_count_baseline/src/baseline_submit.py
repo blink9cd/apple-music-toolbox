@@ -2,7 +2,7 @@
 
 Submits validated play-count baseline documents to the local listensmith store's
 ``POST /1/submit-baseline`` endpoint over ``127.0.0.1``. Decoupled from
-``projects/listensmith``: reads only the token file and optional ``store_port`` from
+``listensmith``: reads only the token file and optional ``store_port`` from
 ``~/.config/listensmith/`` and never imports listensmith code or opens its database.
 
 Every HTTP call goes through an injectable `PostFn` so unit tests run without a network.
@@ -20,12 +20,14 @@ import os
 import stat
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from http.client import HTTPMessage
 from pathlib import Path
-from typing import Final
+from typing import IO, Final
 
 #: Shared libraries at fixed sibling folders directly under the project root.
 _LIBRARIES: Final = ("atomic_write",)
@@ -44,10 +46,11 @@ import baseline_schema  # noqa: E402 - import follows the sys.path bootstrap abo
 DEFAULT_STORE_PORT: Final = 47831
 #: HTTP request timeout in seconds, matching the store's request deadline.
 DEFAULT_TIMEOUT_S: Final = 30.0
-#: Byte caps for careful reads of small config/token/state files.
+#: Byte caps for careful reads of small config/token/state files and HTTP bodies.
 _MAX_TOKEN_BYTES: Final = 4096
 _MAX_CONFIG_BYTES: Final = 64 * 1024
 _MAX_STATE_BYTES: Final = 64 * 1024
+_MAX_RESPONSE_BYTES: Final = 64 * 1024
 #: Byte cap for spooled pending baseline snapshots (matches baseline_export readback).
 MAX_PENDING_BYTES: Final = 64 * 1024 * 1024
 #: Private file and directory modes on POSIX.
@@ -111,25 +114,44 @@ def resolve_store_port(home: Path) -> int:
     return DEFAULT_STORE_PORT
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all HTTP redirects so Authorization headers never leave loopback."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Return None so urllib raises HTTPError instead of following redirects."""
+        del req, fp, code, msg, headers, newurl
+        return None
+
+
 def real_post(
     url: str, headers: Mapping[str, str], body: bytes, timeout: float
 ) -> tuple[int, str]:
-    """POST *body* to *url* over loopback HTTP without proxies.
+    """POST *body* to *url* over loopback HTTP without proxies or redirects.
 
     Returns ``(status, body_text)`` on 2xx/3xx/4xx/5xx (catching `HTTPError`), while
     letting `URLError` and other `OSError`s propagate to the caller.
     """
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirectHandler()
+    )
     try:
         with opener.open(req, timeout=timeout) as resp:
             status = int(resp.status)
-            text = resp.read().decode("utf-8", errors="replace")
+            text = resp.read(_MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
             return status, text
     except urllib.error.HTTPError as exc:
         with exc:
             try:
-                text = exc.read().decode("utf-8", errors="replace")
+                text = exc.read(_MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
             except OSError:
                 text = ""
             return int(exc.code), text
@@ -190,15 +212,24 @@ def _ensure_private_dir(path: Path) -> None:
 
 
 def _read_token(token_path: Path) -> str | None:
-    """Read and strip the store write token, or return None if missing/empty/unreadable."""
+    """Read and validate the store write token, or return None if unsafe or invalid."""
     try:
-        raw = atomic_write.read_bytes_nofollow(
+        loaded = atomic_write.read_bytes_nofollow(
             token_path, max_bytes=_MAX_TOKEN_BYTES
-        ).data
-        token = raw.decode("utf-8").strip()
+        )
+        if sys.platform == "win32":  # pragma: only-on win32
+            pass
+        else:  # pragma: only-on posix
+            if loaded.status.st_uid != os.getuid():
+                return None
+            if stat.S_IMODE(loaded.status.st_mode) & 0o077:
+                return None
+        token = loaded.data.decode("utf-8").strip()
     except (OSError, ValueError):
         return None
-    return token or None
+    if not token or any(unicodedata.category(ch) in {"Cc", "Cs"} for ch in token):
+        return None
+    return token
 
 
 def _load_last_hash(state_dir: Path) -> str | None:

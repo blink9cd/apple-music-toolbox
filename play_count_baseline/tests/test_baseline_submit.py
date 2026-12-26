@@ -61,6 +61,8 @@ class SubmitUnitTest(unittest.TestCase):
         self.state_dir = self.root / "state"
         self.token_path = self.root / "token"
         self.token_path.write_text(_FAKE_TOKEN + "\n", encoding="utf-8", newline="\n")
+        if os.name == "posix":
+            os.chmod(self.token_path, 0o600)
 
     def test_submit_skips_when_tracks_unchanged(self) -> None:
         calls: list[tuple[str, dict[str, str], bytes, float]] = []
@@ -409,6 +411,8 @@ class CliSubmitTest(unittest.TestCase):
         token = self.home / ".config" / "listensmith" / "token"
         token.parent.mkdir(parents=True, exist_ok=True)
         token.write_text(_FAKE_TOKEN + "\n", encoding="utf-8", newline="\n")
+        if os.name == "posix":
+            os.chmod(token, 0o600)
 
     def _run(
         self,

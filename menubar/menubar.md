@@ -132,7 +132,7 @@ line, with `unchecked` set.
   tray cannot read, or a stale one, has no Acknowledge: Refresh Now is its way out.
 - **Run Now** reads Running until launchd says that the job ended, however long it takes, and
   then collects again. A run that failed leaves a note with its exit code, which its button
-  clears. Neither job keeps a log, so the reason is in its row when its tool recorded one.
+  clears. None of these scheduled jobs keeps a log, so the reason is in its row when its tool recorded one.
 - **Refused plays.** The window's Scrobbler tab has Set Aside beside Retry, for one play or
   all, says how many are set aside, and offers Put Back and Open Folder. The scrobbler counts again at its next
   heartbeat, and then the row clears.

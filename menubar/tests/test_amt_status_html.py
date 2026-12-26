@@ -21,7 +21,7 @@ settings.load_profile("amt_status_html_ci")
 
 
 def _sample_state() -> dict[str, object]:
-    """Return a rich representative state dict with all three jobs installed."""
+    """Return a rich representative state dict with all four jobs installed."""
     return {
         "format": 1,
         "generated_at": "2026-12-13T16:00:00Z",

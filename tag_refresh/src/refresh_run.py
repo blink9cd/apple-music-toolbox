@@ -4,12 +4,14 @@ Each run drives `music_calls` through the `Runner` it is handed and returns what
 did as a frozen record; nothing here prints, so the entry point owns both streams and
 the progress callback is how a run reports as it goes. The rules both runs keep:
 
-- **A timeout ends the run.** `CallTimedOut` means Music is still working on the
-  abandoned request (measured: about 20 s after a killed call), so the next call
-  would queue behind it. The record names what was not refreshed: the track range
-  from the batch that timed out, or the album folder in hand and every one after it.
-  A folder whose refresh call timed out is recorded as maybe partly refreshed, since
-  Music may have begun it.
+- **A timeout probes readiness, retries once, then ends the run.** On
+  `CallTimedOut`, the runner polls `music_calls.is_responsive` across escalating
+  waits (`RECOVERY_WAIT_SECONDS`) while Music.app is still running and permitted,
+  and retries the timed-out call once if Music answers. If Music stays
+  unresponsive or the retry also times out, the run ends and the record names
+  what was not refreshed: the track range from the batch that timed out, or the
+  album folder in hand and every one after it. A folder whose refresh call timed
+  out is recorded as maybe partly refreshed, since Music may have begun it.
 - **A failure is local.** `CallFailed` on one batch or one album is that batch's or
   that album's error, and the run goes on.
 - **Ctrl-C ends the run with a record.** A ``KeyboardInterrupt`` anywhere in a run,

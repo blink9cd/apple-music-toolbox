@@ -114,7 +114,7 @@
         "ls_catalog_provider": {
           "description": "Which streaming catalog ls_catalog_id belongs to; omitting it with ls_source catalog means apple_music. Requires ls_source to be catalog.",
           "type": "string",
-          "enum": ["apple_music", "spotify", "youtube_music"]
+          "enum": ["apple_music", "apple_podcasts", "spotify", "youtube_music"]
         },
         "ls_artwork_url": {
           "description": "An HTTPS URL for the track's cover artwork.",

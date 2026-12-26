@@ -112,7 +112,7 @@ def _overview_panel(
     runner: dict[str, object],
     generated_at: str,
 ) -> str:
-    """Render the Overview tab panel with aggregate badge, 3 job cards, and Runner card."""
+    """Render the Overview tab panel with aggregate badge, 4 job cards, and Runner card."""
     agg_label, agg_cls = aggregate_status(jobs)
     banner = kit.el(
         "div",

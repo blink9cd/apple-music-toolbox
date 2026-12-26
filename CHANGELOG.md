@@ -2,14 +2,28 @@
 
 Notable changes to this project, newest first.
 
+## 0.7.1 - 2026-12-26
+
+### Fixed
+
+- `play_count_baseline`: `real_post` refuses HTTP redirects so `Authorization` headers never
+  leave loopback, caps response and error body reads at 64 KiB, and `_read_token` verifies
+  token ownership, private permissions (no group or other bits) via nofollow `fstat`, and
+  rejects embedded control characters.
+- Corrected stale comments and documentation in `play_count_baseline`, `menubar`,
+  `tag_refresh`, and the vendored `.swiftlint.yml`.
+
 ## 0.7.0 - 2026-12-26
 
 ### Added
 
 - `menubar`: native five-tab SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`,
-  and `Doctor`) alongside the script-free five-tab HTML status report (`status.html`), with
-  in-app config editing, one-click workflows, scrobbler refused-entry management, preflight
-  doctor checks, and lifecycle controls.
+  and `Doctor`) alongside the script-free five-tab HTML status report (`status.html`)
+  monitoring `scrobbler`, `curation_export`, `backup_check`, `play_count_baseline`, and
+  `runner`, with in-app config editing, one-click workflows, scrobbler refused-entry
+  management, preflight doctor checks, lifecycle controls, and GUI/CLI parity modes
+  (`config-get`, `config-set`, `run-workflow`, `doctor`, `manage-component`,
+  `repair-settings`, `fix-token-permissions`, and `refused-retry`).
 - `play_count_baseline`: scheduled play-count baseline capture and submission with offline
   spooling and runner allowlist support.
 - Public README screenshot (`docs/toolbox-window.webp`) showing the five-tab macOS window.
@@ -30,11 +44,8 @@ Notable changes to this project, newest first.
   Machine exclusions, configured destinations, and optional backup recency, with optional
   daily LaunchAgent scheduling through `runner`.
 - `menubar`: optional macOS 14+ SwiftPM menu-bar tray (`Apple Music Toolbox.app`) with a
-  five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and
-  `Doctor`) and a script-free five-tab HTML `status.html` report monitoring `scrobbler`,
-  `curation_export`, `backup_check`, `play_count_baseline`, and `runner`. Adds GUI/CLI
-  parity modes (`config-get`, `config-set`, `run-workflow`, `doctor`, `manage-component`,
-  `repair-settings`, `fix-token-permissions`, and `refused-retry`).
+  four-tab in-app HTML status window (`Overview`, `Scrobbler`, `Curation`, and `Backup`)
+  covering `scrobbler`, `curation_export`, `backup_check`, and `runner`.
 - `runner`: adds `status --format json` with plain GUI wording, stable `cause` strings,
   and `unchecked` topics.
 - `curation_export`: adds `--use-config` in `export` mode to read `--output-dir` and
@@ -47,9 +58,8 @@ Notable changes to this project, newest first.
 
 ### Changed
 
-- Status JSON messages across `scrobbler`, `runner`, `curation_export`, `backup_check`,
-  and `play_count_baseline` use vendor-neutral Toolbox wording instead of naming a
-  specific assistant client.
+- Status JSON messages across `scrobbler`, `runner`, `curation_export`, and `backup_check`
+  use vendor-neutral Toolbox wording instead of naming a specific assistant client.
 
 ## 0.5.0 - 2026-12-06
 
