@@ -89,7 +89,9 @@ def _music_is_running() -> bool:
     looked up at call time, which is what lets `NoLaunchProbeTest` swap in a fake.
     """
     try:
-        result = _real_run(["osascript", "-e", _PROBE_SCRIPT], _PROBE_TIMEOUT_SECONDS)
+        result = _real_run(
+            ["/usr/bin/osascript", "-e", _PROBE_SCRIPT], _PROBE_TIMEOUT_SECONDS
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0 and result.stdout.strip() == _RUNNING_REPLY
@@ -134,7 +136,7 @@ class LiveStarRatingTest(unittest.TestCase):
 
 
 #: The one call `_music_is_running` makes, in full: Music named outside any `tell`.
-_PROBE_ARGV = ["osascript", "-e", 'application "Music" is running']
+_PROBE_ARGV = ["/usr/bin/osascript", "-e", 'application "Music" is running']
 
 
 class _RecordingRun:

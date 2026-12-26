@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 import atomic_write
@@ -48,34 +48,77 @@ class BuildRecord:
     error: str | None
 
 
+def _check_name(name: str) -> str:
+    """Verify *name* is a single safe filename inside a folder; raise ValueError otherwise."""
+    if (
+        not name
+        or name in {".", ".."}
+        or "/" in name
+        or "\\" in name
+        or "\x00" in name
+        or PureWindowsPath(name).drive
+        or Path(name).name != name
+    ):
+        raise ValueError(f"unsafe file name: {name!r}")
+    return name
+
+
 def replace_private(folder: Path, name: str, text: str) -> None:
     """Replace `folder/name` with *text* atomically at 0600, making the folder first.
 
     When *folder* itself is made here it is 0700, owner only, like the files in it; any
     missing parent made on the way takes the umask's mode, and an existing folder keeps
     its own.
+
+    :raises ValueError: *name* is not a single filename inside *folder*.
     """
+    safe = _check_name(name)
     folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
-    atomic_write.replace_text(folder / name, text, mode=FILE_MODE)
+    atomic_write.replace_text(folder / safe, text, mode=FILE_MODE)
+
+
+def _encode_record(record: dict[str, object]) -> str:
+    """Serialize *record* as JSON, truncating ``error`` if needed to fit ``MAX_RECORD_BYTES``."""
+    text = json.dumps(record, indent=2) + "\n"
+    if len(text.encode("utf-8")) <= MAX_RECORD_BYTES:
+        return text
+    err = str(record["error"])
+    # Binary-search the longest prefix whose JSON encoding + "..." fits MAX_RECORD_BYTES.
+    lo, hi = 0, len(err)
+    best = json.dumps({**record, "error": "..."}, indent=2) + "\n"
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = json.dumps({**record, "error": err[:mid] + "..."}, indent=2) + "\n"
+        if len(candidate.encode("utf-8")) <= MAX_RECORD_BYTES:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def write_build_record(
     folder: Path, built: datetime, ok: bool, error: str | None
 ) -> None:
-    """Record this build in *folder*; a failed one keeps the previous record's `last_ok`."""
+    """Record this build in *folder*; a failed one keeps the previous record's `last_ok`.
+
+    Concurrent writers are last-writer-wins: each write replaces the record atomically
+    without cross-process locking. An oversized *error* is truncated with ``...`` so the
+    serialized record stays within ``MAX_RECORD_BYTES``.
+    """
     if ok:
         last_ok: datetime | None = built
     else:
         previous = read_build_record(folder)
         last_ok = None if previous is None else previous.last_ok
-    record = {
+    record: dict[str, object] = {
         "format": BUILD_FORMAT,
         "built": utc_text(built),
         "ok": ok,
         "last_ok": utc_text(last_ok),
         "error": error,
     }
-    replace_private(folder, BUILD_NAME, json.dumps(record, indent=2) + "\n")
+    replace_private(folder, BUILD_NAME, _encode_record(record))
 
 
 def _parse_time(value: object) -> datetime:
@@ -118,9 +161,9 @@ def read_build_record(folder: Path) -> BuildRecord | None:
             folder / BUILD_NAME, max_bytes=MAX_RECORD_BYTES
         ).data
         return _parse_record(json.loads(raw.decode("utf-8")))
-    except (OSError, ValueError, KeyError, OverflowError):
+    except (OSError, ValueError, KeyError, OverflowError, RecursionError):
         # OSError: absent, refused or unreadable; ValueError covers bad UTF-8, bad
         # JSON (JSONDecodeError) and a misshapen value; KeyError a missing key;
         # OverflowError a time whose move to UTC leaves datetime's range (year 1 with a
-        # positive offset), raised by astimezone.
+        # positive offset), raised by astimezone; RecursionError deeply nested JSON.
         return None

@@ -53,6 +53,8 @@ class ScrobPaths:
     data_dir: Path
     queue_dir: Path
     refused_dir: Path
+    #: Refused records the user set aside, which nothing counts.
+    set_aside_dir: Path
     state_dir: Path
     status_file: Path
     open_play_file: Path
@@ -104,6 +106,7 @@ class Layout:
             data_dir=data,
             queue_dir=data / "queue",
             refused_dir=data / "refused",
+            set_aside_dir=data / "refused_set_aside",
             state_dir=state,
             status_file=state / "status.json",
             open_play_file=state / "open_play.json",

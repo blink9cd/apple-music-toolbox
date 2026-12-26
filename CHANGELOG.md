@@ -2,6 +2,23 @@
 
 Notable changes to this project, newest first.
 
+## 0.7.0 - 2026-12-26
+
+### Added
+
+- `menubar`: native five-tab SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`,
+  and `Doctor`) alongside the script-free five-tab HTML status report (`status.html`), with
+  in-app config editing, one-click workflows, scrobbler refused-entry management, preflight
+  doctor checks, and lifecycle controls.
+- `play_count_baseline`: scheduled play-count baseline capture and submission with offline
+  spooling and runner allowlist support.
+- Public README screenshot (`docs/toolbox-window.webp`) showing the five-tab macOS window.
+
+### Changed
+
+- Hardened AppleScript recovery probes, runner allowlist validation, POSIX token permission
+  repair (`O_NOFOLLOW` and `fchmod`), and Swift/Python test coverage across all packages.
+
 ## 0.6.0 - 2026-12-17
 
 ### Added
@@ -13,11 +30,26 @@ Notable changes to this project, newest first.
   Machine exclusions, configured destinations, and optional backup recency, with optional
   daily LaunchAgent scheduling through `runner`.
 - `menubar`: optional macOS 14+ SwiftPM menu-bar tray (`Apple Music Toolbox.app`) with a
-  four-tab in-app HTML status window monitoring `scrobbler`, `curation_export`,
-  `backup_check`, and `runner`.
+  five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and
+  `Doctor`) and a script-free five-tab HTML `status.html` report monitoring `scrobbler`,
+  `curation_export`, `backup_check`, `play_count_baseline`, and `runner`. Adds GUI/CLI
+  parity modes (`config-get`, `config-set`, `run-workflow`, `doctor`, `manage-component`,
+  `repair-settings`, `fix-token-permissions`, and `refused-retry`).
+- `runner`: adds `status --format json` with plain GUI wording, stable `cause` strings,
+  and `unchecked` topics.
+- `curation_export`: adds `--use-config` in `export` mode to read `--output-dir` and
+  `--keep` from `config.json`.
+- `scrobbler`: adds `retry` to move refused records back into `queue/` under its
+  `O_NOFOLLOW` folder lock.
 - `runner`: embeds a pre-rendered app icon (`AppIcon.icns`) beside its SVG drawings (reused
   by `menubar`), and `scrobbler` also ships a pre-rendered `AppIcon.icns`. Inkscape is no
   longer required during `build` or `install` unless regenerating icons from edited SVGs.
+
+### Changed
+
+- Status JSON messages across `scrobbler`, `runner`, `curation_export`, `backup_check`,
+  and `play_count_baseline` use vendor-neutral Toolbox wording instead of naming a
+  specific assistant client.
 
 ## 0.5.0 - 2026-12-06
 

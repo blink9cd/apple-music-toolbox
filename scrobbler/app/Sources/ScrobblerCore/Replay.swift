@@ -1,5 +1,8 @@
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 /// Why a trace could not be replayed.
 public enum ReplayError: Error, Equatable, Sendable {

@@ -1,0 +1,31 @@
+{
+  "listen_type": "import",
+  "payload": [
+    {
+      "listened_at": 1793030000,
+      "track_metadata": {
+        "artist_name": "The Paper Lanterns",
+        "track_name": "Harbor Lights at Noon",
+        "release_name": "Saltwater Almanac",
+        "additional_info": {
+          "submission_client": "Navidrome",
+          "media_player": "Navidrome",
+          "duration_ms": 214000
+        }
+      }
+    },
+    {
+      "listened_at": 1793030300,
+      "track_metadata": {
+        "artist_name": "The Paper Lanterns",
+        "track_name": "Low Tide Bell",
+        "release_name": "Saltwater Almanac",
+        "additional_info": {
+          "submission_client": "Navidrome",
+          "media_player": "Navidrome",
+          "duration_ms": 188000
+        }
+      }
+    }
+  ]
+}

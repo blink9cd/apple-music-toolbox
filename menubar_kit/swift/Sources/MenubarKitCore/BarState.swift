@@ -23,7 +23,7 @@ public struct BarState: Sendable, Equatable {
 
   /// The count beside the glyph: nil at 0, "1" to "99", then "99+".
   public let count: String?
-  /// The dot, nil when the worst light is healthy, switched off, or absent.
+  /// The dot, nil when the worst light is healthy, switched off, waiting, or absent.
   public let dot: BarDot?
 
   /// A state from its parts, taken as given.
@@ -43,7 +43,7 @@ public struct BarState: Sendable, Equatable {
     case .attention: dot = .attention
     case .unknown: dot = .unknown
     case .finding: dot = .finding
-    case .good, .off, nil: dot = nil
+    case .good, .off, .waiting, nil: dot = nil
     }
     self.init(count: count, dot: dot)
   }

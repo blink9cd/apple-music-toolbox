@@ -8,6 +8,7 @@
   "watch_paths": [
     "~/Library/Application Support/listensmith/scrobbler/state/status.json",
     "~/Library/Application Support/apple_music_toolbox/backup_check/status.json",
-    "~/Library/Application Support/apple_music_toolbox/curation_export/config.json"
+    "~/Library/Application Support/apple_music_toolbox/curation_export/config.json",
+    "~/Library/Application Support/apple_music_toolbox/play_count_baseline/state.json"
   ]
 }

@@ -26,7 +26,7 @@ import status_page_kit as kit  # noqa: E402 - import follows the sys.path bootst
 #: entry here fails as unfloored. Restated, not derived: a floor computed from
 #: discovery would compare discovery against itself and pass for an empty suite.
 _MIN_TESTS_BY_FILE: dict[str, int] = {
-    "test_spk_mark.py": 4,
+    "test_spk_mark.py": 5,
     "test_spk_markup.py": 21,
     "test_spk_record.py": 14,
     "test_spk_samples.py": 2,
@@ -72,6 +72,13 @@ class LibraryLookupTest(unittest.TestCase):
             )
             # `lib` sits three folders up, past the two ancestors the search reads.
             self.assertIsNone(kit._nearest_library("lib", start))
+
+    def test_prepend_path_inserts_at_zero_without_duplicating(self) -> None:
+        paths = ["/existing/a", "/existing/b"]
+        kit._prepend_path(Path("/new/lib"), paths)
+        self.assertEqual(paths[0], str(Path("/new/lib")))
+        kit._prepend_path(Path("/new/lib"), paths)
+        self.assertEqual(paths.count(str(Path("/new/lib"))), 1)
 
 
 def _tests_by_module(suite: unittest.TestSuite) -> dict[str, int]:

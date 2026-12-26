@@ -15,9 +15,9 @@ words and builds the rest from here.
   handed; attributes are built from constants, the caller's class names, and tab keys that
   `check_key` admits (letters, digits, `_` and `-` only).
 - **No script, one style block.** `head` writes a content security policy of
-  `default-src 'none'` plus the hash of the page's one style block (`policy`,
-  `style_hash`), and refuses a style holding `</style`. The page loads nothing and runs
-  nothing, so nothing a value carries can run.
+  `default-src 'none'`, the hash of the page's one style block, `base-uri 'none'`, and
+  `form-action 'none'` (`policy`, `style_hash`), and refuses a style holding `</style`. The
+  page loads nothing and runs nothing, so nothing a value carries can run.
 - **Whole files only, owner only.** `replace_private` writes through `atomic_write`
   (staged, fsynced, renamed) at mode 0600, so a reader sees the old file or the new one.
 
@@ -50,7 +50,7 @@ folder and its parent, so an export never reads above its root), and puts its pr
 | `empty(words)` | The card a section shows when it has nothing to list |
 | `item(cls, label, target, text, when)` | One list item: a kind pill, the bold target (when not None), the text and the time |
 | `head(title, style)` | The document head: charset, policy, referrer, viewport, title, the style block |
-| `warden_mark(tool)`, `WardenTool` | Inline `<svg class="mark">` for `"fuzzwarden"`, `"proofwarden"`, or `"sourcewarden"` in `currentColor`; ValueError otherwise |
+| `warden_mark(tool)`, `WardenTool` | Inline `<svg class="mark">` for `"fuzzwarden"`, `"markwarden"`, `"proofwarden"`, or `"sourcewarden"` in `currentColor`; ValueError otherwise |
 | `tab_input(key, *, checked=False)`, `tab_label(key, words, counted, *, tone)` | A tab's hidden radio input (`t-<key>`) and its label with a count badge in `tone`, a `BadgeTone`: `"none"` plain, `"attention"` amber, `"finding"` blue; any other value is a ValueError |
 | `count_tone(classes)` | The tone of a badge counting items of these classes: `"none"` for none, `"finding"` when every one is `finding`, `"attention"` otherwise |
 | `tab_rules(keys)` | Each tab's two CSS rules: its label highlighted, its panel (`p-<key>`) shown |

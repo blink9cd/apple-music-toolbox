@@ -1,11 +1,13 @@
 """`switch`, `kickstart`, `enable`, and `disable` wrappers with strict label allowlists.
 
-`switch_job` toggles strictly the three declared toolbox jobs (`scrobbler_label`,
-`curation_label`, and `backup_label`) and refuses any other label (including the tray's own)
-with exit 2 before touching launchd. `kickstart_job` allows only the two scheduled jobs
-(`curation_label`, `backup_label`), verifies the agent's plist exists, and invokes
-`/bin/launchctl kickstart gui/<uid>/<label>` with a 30 s timeout so Runner TCC grants
-are preserved. `switch_own` toggles the tray's own launchd agent through `menubar_kit`.
+`switch_job` toggles strictly the four declared toolbox jobs (`scrobbler_label`,
+`curation_label`, `backup_label`, and `baseline_label`) and refuses any other label
+(including the tray's own) with exit 2 before touching launchd. `kickstart_job` allows
+only the three scheduled jobs (`curation_label`, `backup_label`, `baseline_label`),
+verifies the agent's plist exists, and invokes `/bin/launchctl kickstart
+gui/<uid>/<label>`, under `launchd_agent`'s own limit for one launchctl call, so Runner
+TCC grants are preserved. `switch_own` toggles the tray's own launchd agent through
+`menubar_kit`.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `menubar_kit`,
 `launchd_agent`, and `signed_app` on `sys.path`.
@@ -27,7 +29,7 @@ SWITCH_TOOL: Final = "apple-music-toolbox"
 #: Family prefix passed to `mk_switch.switch_agent` after exact-label validation.
 _LABEL_PREFIX: Final = "local."
 #: Bound on one `launchctl kickstart` call, in seconds.
-KICKSTART_TIMEOUT_S: Final = 30.0
+KICKSTART_TIMEOUT_S: Final = launchd_agent.LAUNCHCTL_TIMEOUT_S
 #: Exit code for a kickstart command failure (timeout, OS error, or non-zero exit).
 _EXIT_FAILED: Final = 1
 
@@ -66,14 +68,16 @@ def kickstart_job(
     *,
     label: str,
 ) -> int:
-    """Kickstart an installed scheduled toolbox job (`curation` or `backup`).
+    """Kickstart an installed scheduled toolbox job (`curation`, `backup`, or `baseline`).
 
-    Returns 0 on success, 1 on a launchctl failure or timeout, and 2 when `label` is
-    not allowlisted or its LaunchAgent plist is missing.
+    Returns 0 on success, 1 on a launchctl failure, 2 when `label` is not allowlisted or
+    its LaunchAgent plist is missing, and 75 when launchctl only ran out of time, so the
+    job may have started.
     """
     scheduled = (
         layout.extras[amt_layout.CURATION_LABEL_KEY],
         layout.extras[amt_layout.BACKUP_LABEL_KEY],
+        layout.extras[amt_layout.BASELINE_LABEL_KEY],
     )
     if label not in scheduled:
         return _kickstart_error(
@@ -95,7 +99,7 @@ def kickstart_job(
         return _kickstart_error(
             host,
             f"launchctl kickstart timed out after {KICKSTART_TIMEOUT_S:g} s",
-            _EXIT_FAILED,
+            launchd_agent.EXIT_TIMED_OUT,
         )
     except OSError as error:
         return _kickstart_error(host, f"launchctl could not run: {error}", _EXIT_FAILED)

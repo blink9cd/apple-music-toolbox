@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// Outcome of reading an optional JSON state file from disk.
 public enum StateLoad<Value: Equatable & Sendable>: Equatable, Sendable {
@@ -22,67 +23,8 @@ public enum ISOInstant {
   }
 }
 
-/// Health verdict for one monitored job.
-public enum JobVerdict: String, Decodable, Equatable, Sendable {
-  /// Job is installed and healthy.
-  case healthy
-  /// Job is installed and needs attention.
-  case attention
-  /// Job is installed and failing or errored.
-  case error
-  /// Job is not installed on this machine.
-  case notInstalled = "not_installed"
-}
-
-/// Execution kind for one monitored job.
-public enum JobKind: String, Decodable, Equatable, Sendable {
-  /// Always-on keep-alive LaunchAgent.
-  case daemon
-  /// Periodic scheduled LaunchAgent.
-  case scheduled
-}
-
-/// Schedule description decoded from either a plain string or a structured time object.
-public struct JobSchedule: Decodable, Equatable, Sendable {
-  /// Human-readable schedule text, such as `"03:00"` or `"Daily at 03:00"`.
-  public let summary: String
-
-  /// Create a schedule from its summary text.
-  public init(summary: String) {
-    self.summary = summary
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case hour, minute, time
-  }
-
-  /// Decode from a string, `{hour, minute}`, or `{time}`.
-  public init(from decoder: any Decoder) throws {
-    if let single = try? decoder.singleValueContainer(),
-      let text = try? single.decode(String.self)
-    {
-      self.summary = text
-      return
-    }
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    if let hour = try container.decodeIfPresent(Int.self, forKey: .hour),
-      let minute = try container.decodeIfPresent(Int.self, forKey: .minute)
-    {
-      self.summary = String(format: "%02d:%02d", hour, minute)
-      return
-    }
-    if let time = try container.decodeIfPresent(String.self, forKey: .time) {
-      self.summary = time
-      return
-    }
-    throw DecodingError.dataCorrupted(
-      DecodingError.Context(
-        codingPath: decoder.codingPath, debugDescription: "unsupported schedule shape"))
-  }
-}
-
 /// Decoded Runner status block inside `state.json`.
-public struct RunnerSnapshot: Decodable, Equatable, Sendable {
+public struct RunnerSnapshot: Equatable, Sendable {
   /// Whether the Runner app bundle is installed.
   public let installed: Bool
   /// Whether the Runner app bundle passed its signing and readiness check.
@@ -91,71 +33,53 @@ public struct RunnerSnapshot: Decodable, Equatable, Sendable {
   public let summary: String
   /// Optional path to the Runner app bundle.
   public let appPath: String?
+  /// Whether the Runner's probe gave no answer this time.
+  public let slow: Bool
+  /// When the answer shown was given, or nil when there has never been one.
+  public let answeredAt: Date?
+  /// Detailed reasons returned by `runner.py status --format json`.
+  public let reasons: [String]
+  /// Structured problem entries with stable causes.
+  public let problems: [JobProblem]
+  /// Whether some check gave no answer.
+  public let unchecked: Bool
+  /// Unchecked topic identifiers reported by the runner.
+  public let uncheckedTopics: [String]
 
   /// Construct a Runner snapshot directly.
-  public init(installed: Bool, healthy: Bool, summary: String, appPath: String?) {
+  public init(
+    installed: Bool,
+    healthy: Bool,
+    summary: String,
+    appPath: String?,
+    slow: Bool = false,
+    answeredAt: Date? = nil,
+    reasons: [String] = [],
+    problems: [JobProblem] = [],
+    unchecked: Bool = false,
+    uncheckedTopics: [String] = []
+  ) {
     self.installed = installed
     self.healthy = healthy
     self.summary = summary
     self.appPath = appPath
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case installed, healthy, summary
-    case appPath = "app_path"
+    self.slow = slow
+    self.answeredAt = answeredAt
+    self.reasons = reasons
+    self.problems = problems
+    self.unchecked = unchecked
+    self.uncheckedTopics = uncheckedTopics
   }
 }
 
-/// Decoded status entry for one toolbox job inside `state.json`.
-public struct JobSnapshot: Equatable, Sendable {
-  /// Stable job identifier (`scrobbler`, `curation_export`, `backup_check`).
-  public let id: String
-  /// Display title shown in the menu and settings.
-  public let title: String
-  /// LaunchAgent label for the job.
-  public let label: String
-  /// Execution kind (`daemon` or `scheduled`).
-  public let kind: JobKind
-  /// Whether the job's LaunchAgent is installed.
-  public let installed: Bool
-  /// Authoritative job verdict.
-  public let verdict: JobVerdict
-  /// One-line status summary.
-  public let summary: String
-  /// Detailed attention or error reasons.
-  public let reasons: [String]
-  /// Most recent activity timestamp, if recorded.
-  public let lastActivityAt: Date?
-  /// Optional schedule description for scheduled jobs.
-  public let schedule: JobSchedule?
-  /// Optional log file path for the job.
-  public let logPath: String?
-
-  /// Construct a job snapshot directly.
-  public init(
-    id: String,
-    title: String,
-    label: String,
-    kind: JobKind,
-    installed: Bool,
-    verdict: JobVerdict,
-    summary: String,
-    reasons: [String],
-    lastActivityAt: Date?,
-    schedule: JobSchedule?,
-    logPath: String?
-  ) {
-    self.id = id
-    self.title = title
-    self.label = label
-    self.kind = kind
-    self.installed = installed
-    self.verdict = verdict
-    self.summary = summary
-    self.reasons = reasons
-    self.lastActivityAt = lastActivityAt
-    self.schedule = schedule
-    self.logPath = logPath
+extension RunnerSnapshot: ProbeAnswer {
+  /// Green when ready, otherwise orange; an app that is not installed is orange too, since
+  /// the jobs need it.
+  public var light: Light { healthy ? .good : .attention }
+  /// The answer in a word.
+  public var word: String {
+    if !installed { return "Not installed" }
+    return healthy ? "Healthy" : "Attention"
   }
 }
 
@@ -165,8 +89,12 @@ public struct ToolboxState: Equatable, Sendable {
   public static let sizeLimit = 512 * 1024
   /// The one state format version this build reads.
   public static let supportedFormat = 1
-  /// Default maximum age in seconds before `state.json` is considered stale.
-  public static let defaultMaxAgeSeconds: TimeInterval = 300
+  /// The age in seconds past which `state.json` is stale. A tray that is collecting as it
+  /// should counts this in time awake (`StateWatch`); one that cannot goes by the clock.
+  public static let defaultMaxAgeSeconds: TimeInterval = defaultPatienceSeconds
+  /// The age in seconds past which the tray collects again, well inside the stale age, so a
+  /// slow probe is asked many times before it is overdue.
+  public static let refreshIntervalSeconds: TimeInterval = 300
 
   /// The format number.
   public let format: Int
@@ -190,6 +118,11 @@ public struct ToolboxState: Equatable, Sendable {
     now: Date, maxAgeSeconds: TimeInterval = ToolboxState.defaultMaxAgeSeconds
   ) -> Bool {
     now.timeIntervalSince(generatedAt) > maxAgeSeconds
+  }
+
+  /// Whether it is time to collect again.
+  public func isRefreshDue(now: Date) -> Bool {
+    isStale(now: now, maxAgeSeconds: Self.refreshIntervalSeconds)
   }
 
   /// Decode `read` into a `StateLoad<ToolboxState>`.
@@ -216,38 +149,25 @@ public struct ToolboxState: Equatable, Sendable {
     guard let generatedAt = ISOInstant.instant(raw.generatedAt) else {
       return .unreadable("state file malformed")
     }
-    var decodedJobs: [JobSnapshot] = []
+    guard let runner = raw.runner.snapshot(generatedAt: generatedAt) else {
+      return .unreadable("state file malformed")
+    }
+    var jobs: [JobSnapshot] = []
     for rawJob in raw.jobs {
-      guard let lastActivityAt = parseOptionalDate(rawJob.lastActivityAt) else {
+      guard let job = rawJob.snapshot(generatedAt: generatedAt) else {
         return .unreadable("state file malformed")
       }
-      decodedJobs.append(
-        JobSnapshot(
-          id: rawJob.id,
-          title: rawJob.title,
-          label: rawJob.label,
-          kind: rawJob.kind,
-          installed: rawJob.installed,
-          verdict: rawJob.verdict,
-          summary: rawJob.summary,
-          reasons: rawJob.reasons,
-          lastActivityAt: lastActivityAt,
-          schedule: rawJob.schedule,
-          logPath: rawJob.logPath))
+      jobs.append(job)
     }
     return .loaded(
-      ToolboxState(
-        format: raw.format,
-        generatedAt: generatedAt,
-        runner: raw.runner,
-        jobs: decodedJobs))
+      ToolboxState(format: raw.format, generatedAt: generatedAt, runner: runner, jobs: jobs))
   }
 }
 
 private struct RawToolboxState: Decodable {
   let format: Int
   let generatedAt: String
-  let runner: RunnerSnapshot
+  let runner: RawRunnerSnapshot
   let jobs: [RawJobSnapshot]
 
   private enum CodingKeys: String, CodingKey {
@@ -256,29 +176,50 @@ private struct RawToolboxState: Decodable {
   }
 }
 
-private struct RawJobSnapshot: Decodable {
-  let id: String
-  let title: String
-  let label: String
-  let kind: JobKind
+private struct RawRunnerSnapshot: Decodable {
   let installed: Bool
-  let verdict: JobVerdict
+  let healthy: Bool
   let summary: String
-  let reasons: [String]
-  let lastActivityAt: String?
-  let schedule: JobSchedule?
-  let logPath: String?
+  let appPath: String?
+  let slow: Bool?
+  let answeredAt: String?
+  let reasons: [String]?
+  let problems: [RawJobProblem]?
+  let unchecked: Bool?
+  let uncheckedTopics: [String]?
 
   private enum CodingKeys: String, CodingKey {
-    case id, title, label, kind, installed, verdict, summary, reasons, schedule
-    case lastActivityAt = "last_activity_at"
-    case logPath = "log_path"
+    case installed, healthy, summary, slow, reasons, problems, unchecked
+    case appPath = "app_path"
+    case answeredAt = "answered_at"
+    case uncheckedTopics = "unchecked_topics"
   }
+
+  /// The snapshot, or nil when its time is malformed.
+  func snapshot(generatedAt: Date) -> RunnerSnapshot? {
+    let isSlow = slow ?? false
+    guard let answered = answerDate(answeredAt, slow: isSlow, generatedAt: generatedAt) else {
+      return nil
+    }
+    return RunnerSnapshot(
+      installed: installed, healthy: healthy, summary: summary, appPath: appPath,
+      slow: isSlow, answeredAt: answered, reasons: reasons ?? [],
+      problems: (problems ?? []).compactMap(\.problem), unchecked: unchecked ?? false,
+      uncheckedTopics: uncheckedTopics ?? [])
+  }
+}
+
+/// When an entry's answer was given, as `parseOptionalDate` reports it. An entry with no date
+/// that is not slow was answered by the refresh that wrote it; a file from before the date
+/// was recorded has only those.
+func answerDate(_ text: String?, slow: Bool, generatedAt: Date) -> Date?? {
+  guard text == nil, !slow else { return parseOptionalDate(text) }
+  return .some(generatedAt)
 }
 
 /// Parse an optional ISO 8601 string: `.some(nil)` when absent, `.some(date)` when valid,
 /// `nil` when a non-nil string fails to parse.
-private func parseOptionalDate(_ text: String?) -> Date?? {
+func parseOptionalDate(_ text: String?) -> Date?? {
   guard let text else { return .some(nil) }
   guard let date = ISOInstant.instant(text) else { return nil }
   return .some(date)

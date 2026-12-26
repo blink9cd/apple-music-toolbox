@@ -193,6 +193,15 @@ class StatusCommandTest(CommandCase):
         self.kit.tools.verify_rc = 1
         self.assertEqual(self.run_cli("status"), 1)
 
+    def test_status_format_json_flag_emits_json(self) -> None:
+        import json
+
+        self.kit.install_app()
+        self.assertEqual(self.run_cli("status", "--format", "json"), 0)
+        doc = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc["verdict"], "healthy")
+        self.assertEqual(doc["exit_code"], 0)
+
     def test_an_untrusted_layout_is_exit_2_on_the_host_stream(self) -> None:
         broken = self.kit.home / "layout.json"
         broken.write_text("[]", encoding="utf-8", newline="\n")

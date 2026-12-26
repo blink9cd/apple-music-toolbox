@@ -3,7 +3,8 @@
 `gather_status` composes the kit's checks in the prescribed order: the tray's own switch
 first (a tray switched off on purpose returns the `off` report ahead of every other
 check), then a missing LaunchAgent plist returns "not installed" (cannot judge), then
-`check_agent`, `check_app` (including legacy-bundle detection), and the tray's own
+`check_agent`, which is handed the switch's reasons so that an absent agent whose switch was
+read late counts as a timeout, `check_app` (including legacy-bundle detection), and the tray's own
 `settings.json` validation.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `menubar_kit` and
@@ -45,7 +46,7 @@ def _read_settings(settings_file: Path) -> dict[str, object] | None:
             settings_file, max_bytes=_SETTINGS_MAX_BYTES
         ).data
         document = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return document if isinstance(document, dict) else None
 
@@ -55,12 +56,17 @@ def check_settings(settings_file: Path) -> Checked:
     document = _read_settings(settings_file)
     if document is None:
         return [("settings", "unreadable")], [
-            _attention(f"the settings file is missing or unreadable: {settings_file}")
+            _attention(
+                f"the settings file is missing or unreadable: {settings_file}; "
+                "use Repair Settings in the Toolbox app"
+            )
         ]
-    if document.get("format") != amt_install.SETTINGS_FORMAT:
+    fmt = document.get("format")
+    if type(fmt) is not int or fmt != amt_install.SETTINGS_FORMAT:
         return [("settings", "unsupported format")], [
             _attention(
-                f"the settings format is unsupported in {settings_file}; run install again"
+                f"the settings format is unsupported in {settings_file}; "
+                "use Repair Settings in the Toolbox app"
             )
         ]
     rows: list[mk_status.Row] = [("settings", "readable")]
@@ -70,7 +76,8 @@ def check_settings(settings_file: Path) -> Checked:
         rows.append(("python", "invalid"))
         reasons.append(
             _attention(
-                "the settings name no absolute Python interpreter; run install again"
+                "the settings name no absolute Python interpreter; "
+                "use Repair Settings in the Toolbox app"
             )
         )
     script = document.get(amt_install.MENUBAR_SCRIPT_KEY)
@@ -79,7 +86,7 @@ def check_settings(settings_file: Path) -> Checked:
         reasons.append(
             _attention(
                 "the settings name no menubar.py that exists, so refresh cannot run; "
-                "run install again"
+                "use Repair Settings in the Toolbox app"
             )
         )
     else:
@@ -111,7 +118,7 @@ def gather_status(host: Host, layout: mk_layout.Layout) -> mk_status.StatusRepor
         else None
     )
     for found_rows, found_reasons in (
-        mk_status.check_agent(host, label),
+        mk_status.check_agent(host, label, switch=tuple(reasons)),
         mk_status.check_app(host, paths.app_bundle, legacy=legacy),
         check_settings(paths.settings_file),
     ):

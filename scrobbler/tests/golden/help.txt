@@ -9,6 +9,9 @@ positional arguments:
     install    build, sign, and install the app and its LaunchAgent
     uninstall  unload the LaunchAgent; keep the app, queue, state and config
     status     report the scrobbler's health
+    set-aside  move refused plays out of the count; delete none
+    put-back   move plays set aside back among the refused
+    retry      move refused plays back into the queue to try again
 
 options:
   -h, --help   show this help message and exit

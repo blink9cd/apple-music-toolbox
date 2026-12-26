@@ -25,7 +25,27 @@ func theOverflowNoteCountsWhatOnlyThePageShows(count: Int, text: String) {
   #expect(MenuWords.pageTrailing(hasPage: true) == nil)
 }
 
+@Test func aSwitchSaysSoOnlyWhileItsCommandRuns() {
+  #expect(MenuWords.switchTrailing(pending: true) == "switching…")
+  #expect(MenuWords.switchTrailing(pending: false) == nil)
+}
+
 @Test(arguments: [(Character("q"), "⌘Q"), (",", "⌘,"), ("R", "⌘R")])
 func aShortcutReadsAsTheCommandMarkAndItsKey(key: Character, label: String) {
   #expect(MenuWords.shortcutLabel(key) == label)
+}
+
+@Test func theAcknowledgeWordsReadAlikeInEveryTray() {
+  #expect(MenuWords.acknowledge == "Acknowledge")
+  #expect(MenuWords.undo == "Undo")
+  #expect(MenuWords.acknowledged(3) == "Acknowledged (3)")
+  #expect(MenuWords.acknowledgeHelp.hasPrefix("Acknowledge: "))
+  #expect(MenuWords.undoHelp.hasPrefix("Undo: "))
+}
+
+@Test func aRowsButtonsAreSpokenWithTheRowsName() {
+  #expect(MenuWords.acknowledgeLabel("Gate tree sweep") == "Acknowledge Gate tree sweep")
+  #expect(MenuWords.undoLabel("Gate tree sweep") == "Undo acknowledging Gate tree sweep")
+  #expect(MenuWords.actionLabel("Run again", "Gate tree sweep") == "Run again, Gate tree sweep")
+  #expect(MenuWords.acknowledgedValue == "acknowledged")
 }

@@ -18,7 +18,8 @@ private func makeQueue() throws -> (TempFolder, QueueStore) {
   let file = try queue.enqueue(try queuedListen(listenedAt: 1_795_000_000, piece: 2)).file
   #expect(file.lastPathComponent == "1795000000-\(testPlayID)-002.json")
   #expect(
-    file.deletingLastPathComponent().standardizedFileURL == queue.queueDir.standardizedFileURL)
+    file.deletingLastPathComponent().standardizedFileURL.path
+      == queue.queueDir.standardizedFileURL.path)
   _ = temp
 }
 
@@ -59,6 +60,11 @@ private func makeQueue() throws -> (TempFolder, QueueStore) {
 @Test func aRecordWithoutAPartIsRefused() throws {
   #expect(throws: QueueError.missingNamePart("ls_play_id")) {
     try QueueStore.fileName(for: try queuedListen(playID: nil))
+  }
+  var withoutInfo = try queuedListen()
+  withoutInfo.payload[0].trackMetadata.additionalInfo = nil
+  #expect(throws: QueueError.missingNamePart("ls_play_id")) {
+    try QueueStore.fileName(for: withoutInfo)
   }
   #expect(throws: QueueError.missingNamePart("ls_piece")) {
     try QueueStore.fileName(for: try queuedListen(piece: nil))
@@ -166,7 +172,7 @@ private func oversizedListen() throws -> ListenRecord {
   record.payload[0].trackMetadata.artistName = longestField
   record.payload[0].trackMetadata.trackName = longestField
   record.payload[0].trackMetadata.releaseName = longestField
-  record.payload[0].trackMetadata.additionalInfo.lsComposer = longestField
+  record.payload[0].trackMetadata.additionalInfo?.lsComposer = longestField
   return record
 }
 

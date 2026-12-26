@@ -280,7 +280,9 @@ class WriteTest(CliCase):
             broken.start()
 
         broken = mock.patch.object(
-            Path, "read_bytes", side_effect=OSError(5, "Input/output error")
+            pcb.baseline_export.atomic_write,
+            "read_bytes_nofollow",
+            side_effect=OSError(5, "Input/output error"),
         )
         self.addCleanup(mock.patch.stopall)
         with mock.patch.object(

@@ -17,8 +17,8 @@ import refresh_core as rc  # noqa: E402 - import follows the sys.path bootstrap 
 #: An invented library about the size of the one the batch size was measured on: a
 #: round figure, never a real library's count.
 _LIBRARY_LIKE_MEASURED = 21000
-#: How many 500-track batches cover it.
-_BATCHES_FOR_IT = 42
+#: How many 100-track batches cover it.
+_BATCHES_FOR_IT = 210
 
 
 def _mp3(path: str, device: int, inode: int) -> rc.Mp3:
@@ -92,14 +92,14 @@ class BatchRangesTest(unittest.TestCase):
     """batch_ranges: 1-based inclusive ranges of BATCH_TRACKS covering every track."""
 
     def test_the_batch_is_the_measured_size(self) -> None:
-        self.assertEqual(rc.BATCH_TRACKS, 500)
+        self.assertEqual(rc.BATCH_TRACKS, 100)
 
     def test_the_named_counts(self) -> None:
         cases = {
             0: (),
             1: ((1, 1),),
-            500: ((1, 500),),
-            501: ((1, 500), (501, 501)),
+            100: ((1, 100),),
+            101: ((1, 100), (101, 101)),
         }
         for total, expected in cases.items():
             with self.subTest(total=total):
@@ -108,8 +108,8 @@ class BatchRangesTest(unittest.TestCase):
     def test_a_library_the_measured_size_is_covered_once_in_order(self) -> None:
         ranges = rc.batch_ranges(_LIBRARY_LIKE_MEASURED)
         self.assertEqual(len(ranges), _BATCHES_FOR_IT)
-        self.assertEqual(ranges[0], (1, 500))
-        self.assertEqual(ranges[-1], (20501, _LIBRARY_LIKE_MEASURED))
+        self.assertEqual(ranges[0], (1, 100))
+        self.assertEqual(ranges[-1], (20901, _LIBRARY_LIKE_MEASURED))
         covered = [index for first, last in ranges for index in range(first, last + 1)]
         self.assertEqual(covered, list(range(1, _LIBRARY_LIKE_MEASURED + 1)))
 

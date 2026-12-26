@@ -23,7 +23,7 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   let calls = await rig.transport.calls
   #expect(calls.count == 1)
   let listen = try postedListen(try #require(calls.first))
-  #expect(listen.trackMetadata.additionalInfo.durationPlayed == 40)
+  #expect(listen.trackMetadata.additionalInfo?.durationPlayed == 40)
   #expect(listen.trackMetadata.trackName == snapshot().name)
   #expect(listen.listenedAt == Int(base))
   #expect(try rig.queue.pending().isEmpty)
@@ -70,8 +70,8 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   rig.coordinator.start()
   await rig.settle()
   let listen = try postedListen(try #require(await rig.transport.calls.first))
-  #expect(listen.trackMetadata.additionalInfo.lsPlayID == savedPlay().playID)
-  #expect(listen.trackMetadata.additionalInfo.durationPlayed == 40)
+  #expect(listen.trackMetadata.additionalInfo?.lsPlayID == savedPlay().playID)
+  #expect(listen.trackMetadata.additionalInfo?.durationPlayed == 40)
   #expect(rig.state.readOpenPlay(OpenPlay.self)?.persistentID == trackTwo)
 }
 
@@ -140,7 +140,7 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   #expect(try rig.status()["playing"] as? Bool == false)
   let shown = try #require(try rig.status()["now_playing"] as? [String: Any])
   #expect(shown["listen_type"] as? String == "playing_now")
-  #expect(rig.sink.records.last?.payload.first?.trackMetadata.additionalInfo.lsState == .paused)
+  #expect(rig.sink.records.last?.payload.first?.trackMetadata.additionalInfo?.lsState == .paused)
 }
 
 @MainActor @Test func aBurstOfNoticesReachesTheEngineAsItsNewest() throws {
@@ -159,7 +159,7 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   #expect(rig.activity == [true])
   #expect(rig.bridge.count("snapshot") == 1)
   #expect(rig.sink.records.count == 1)
-  #expect(rig.sink.records.first?.payload.first?.trackMetadata.additionalInfo.lsState == .playing)
+  #expect(rig.sink.records.first?.payload.first?.trackMetadata.additionalInfo?.lsState == .playing)
 }
 
 @MainActor @Test func aBurstOfNoticesLeavesOneDebounceTimerPending() throws {
@@ -357,4 +357,14 @@ private func postedListen(_ call: FakeTransport.Call) throws -> Listen {
   #expect(rig.bridge.count("snapshot") >= 1)
   #expect(rig.bridge.count("position") == 1)
   #expect(try rig.queue.pending().isEmpty)
+}
+
+@MainActor @Test func aSnapshotReadFindingAutomationDeniedMarksPermissionDenied() throws {
+  let rig = try CoordinatorRig()
+  rig.bridge.snapshot = .failure(.automationDenied)
+  rig.playing(0)
+  rig.coordinator.start()
+  rig.scheduler.advance(by: Engine.heartbeatInterval)
+  let status = try rig.status()
+  #expect(status["automation_denied"] as? Bool == true)
 }

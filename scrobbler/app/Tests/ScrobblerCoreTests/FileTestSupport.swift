@@ -36,8 +36,8 @@ func queuedListen(
 ) throws -> ListenRecord {
   var record = try RecordCoding.decode(ListenRecord.self, from: minimalListen())
   record.payload[0].listenedAt = listenedAt
-  record.payload[0].trackMetadata.additionalInfo.lsPlayID = playID
-  record.payload[0].trackMetadata.additionalInfo.lsPiece = piece
+  record.payload[0].trackMetadata.additionalInfo?.lsPlayID = playID
+  record.payload[0].trackMetadata.additionalInfo?.lsPiece = piece
   return record
 }
 

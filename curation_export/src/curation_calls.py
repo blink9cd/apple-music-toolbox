@@ -105,7 +105,7 @@ on run argv
                         try
                             set ceTrackFile to location of track (ceLowIndex + ceOffset - 1) of library playlist 1
                         on error ceErrorText number ceErrorNumber
-                            if ceErrorNumber is -1712 then error ceErrorText number ceErrorNumber
+                            if ceErrorNumber is in {{-1712, -1743, -1744, -600, -609}} then error ceErrorText number ceErrorNumber
                         end try
                     end if
                     set end of ceTrackFiles to ceTrackFile
@@ -187,7 +187,7 @@ on run
                     set ceParentPl to parent of cePl
                     if ceParentPl is not missing value then set ceParentPID to persistent ID of ceParentPl
                 on error ceErrorText number ceErrorNumber
-                    if ceErrorNumber is -1712 then error ceErrorText number ceErrorNumber
+                    if ceErrorNumber is in {{-1712, -1743, -1744, -600, -609}} then error ceErrorText number ceErrorNumber
                 end try
                 set end of ceParentIDs to ceParentPID
                 set ceDesc to ""
@@ -195,7 +195,7 @@ on run
                     set ceRawDesc to description of cePl
                     if ceRawDesc is not missing value then set ceDesc to ceRawDesc
                 on error ceErrorText number ceErrorNumber
-                    if ceErrorNumber is -1712 then error ceErrorText number ceErrorNumber
+                    if ceErrorNumber is in {{-1712, -1743, -1744, -600, -609}} then error ceErrorText number ceErrorNumber
                 end try
                 set end of ceDescriptions to ceDesc
                 set end of ceFavoritedFlags to (favorited of cePl)

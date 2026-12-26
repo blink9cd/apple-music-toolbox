@@ -74,6 +74,14 @@ class AlbumRef(NamedTuple):
 # `osascript` process, and no unit test can reach Music.app or the host.
 Runner = Callable[[list[str], float], "subprocess.CompletedProcess[str]"]
 
+#: macOS's own osascript binary by absolute path, never resolved through PATH.
+OSASCRIPT = "/usr/bin/osascript"
+
+# Not inside `tell application "Music"`: AppleScript resolves `tell` targets at
+# compile time and can launch Music.app even when a runtime `if` guards the block.
+# Callers ask this in a separate process first so Music.app is never launched.
+IS_RUNNING_SCRIPT = 'application "Music" is running'
+
 # AppleScript's `whose date added > cutoff` filter visits every track in the library,
 # not just those within the window, so the query's cost scales with library size, not
 # lookback width: measured live, a large library takes many seconds. 60s leaves
@@ -330,6 +338,21 @@ def _rank_albums(text: str, count: int, *, today: dt.date) -> list[AlbumRef]:
     return [ref for _, ref in ranked[:count]]
 
 
+def _music_is_running(run: Runner, timeout: float) -> bool:
+    """Whether Music.app is already running, asked in a separate `tell`-free call.
+
+    AppleScript resolves `tell application "Music"` at compile time and can launch
+    Music.app even when a runtime `if` guards the block, so callers ask this first in
+    its own process before compiling any `tell` script. Returns `True` only on exit 0
+    with `true`; any error, non-zero exit, or other reply is `False`.
+    """
+    try:
+        result = run([OSASCRIPT, "-e", IS_RUNNING_SCRIPT], timeout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
 def newest_albums_from_music(
     count: int,
     *,
@@ -359,12 +382,14 @@ def newest_albums_from_music(
         reference_day = dt.date.today()
     else:
         reference_day = today
+    if not _music_is_running(run, timeout):
+        return []
     # ValueError alongside the two obvious classes: `subprocess.Popen` raises it, not
     # OSError, for an argv element holding a NUL. Nothing built here carries one, but
     # the contract is "never raises", and a seam that can be handed a name from
     # anywhere must hold it for the one refusal the seam itself makes.
     try:
-        result = run(["osascript", "-e", _MUSIC_SCRIPT], timeout)
+        result = run([OSASCRIPT, "-e", _MUSIC_SCRIPT], timeout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     if result.returncode != 0:

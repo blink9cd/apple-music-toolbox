@@ -21,6 +21,7 @@ import io
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,10 +34,12 @@ import tag_refresh as amr  # noqa: E402 - import follows the sys.path bootstrap 
 import music_calls  # noqa: E402 - import follows the sys.path bootstrap above
 import refresh_core  # noqa: E402 - import follows the sys.path bootstrap above
 import refresh_fixtures as rf  # noqa: E402 - import follows the sys.path bootstrap above
+import refresh_run  # noqa: E402 - import follows the sys.path bootstrap above
 
 #: The kind of each script, the key a canned answer is filed under.
-IS_RUNNING, COUNT, REFRESH_RANGE, LOOKUP, REFRESH_IDS = (
+IS_RUNNING, READY_PROBE, COUNT, REFRESH_RANGE, LOOKUP, REFRESH_IDS = (
     "is_running",
+    "ready_probe",
     "count",
     "refresh_range",
     "lookup",
@@ -44,6 +47,7 @@ IS_RUNNING, COUNT, REFRESH_RANGE, LOOKUP, REFRESH_IDS = (
 )
 _KINDS = {
     music_calls.IS_RUNNING_SCRIPT: IS_RUNNING,
+    music_calls.READY_PROBE_SCRIPT: READY_PROBE,
     music_calls.COUNT_SCRIPT: COUNT,
     music_calls.REFRESH_RANGE_SCRIPT: REFRESH_RANGE,
     music_calls.LOOKUP_SCRIPT: LOOKUP,
@@ -51,7 +55,9 @@ _KINDS = {
 }
 #: Where a script's own arguments start in an argv: ``osascript -e <script> --``.
 _ARGS_START = 4
-#: The platform string the tool runs on.
+#: The real sleep function captured at import time so `run_main` can avoid clobbering
+#: a test's own sleep patch while keeping other timeout tests instant.
+_REAL_SLEEP = time.sleep
 DARWIN = "darwin"
 #: The stderr osascript prints when an Apple event outlives the in-script bound.
 TIMED_OUT_STDERR = (
@@ -126,12 +132,14 @@ class FakeMusic:
         self,
         *,
         running: bool = True,
+        responsive: bool = False,
         tracks: Iterable[Track] = (),
         file_tracks: int = 0,
         answers: Mapping[tuple[str, int], Answer] | None = None,
     ) -> None:
         """Hold the library and the canned answers; record nothing yet."""
         self.running = running
+        self.responsive = responsive
         self.tracks = tuple(tracks)
         self.file_tracks = file_tracks
         self.answers = dict(answers or {})
@@ -148,12 +156,16 @@ class FakeMusic:
             raise canned
         if canned is not None:
             return canned
+        if kind == READY_PROBE and not self.responsive:
+            return completed(returncode=1, stderr=TIMED_OUT_STDERR)
         return completed(self._answer(kind, argv[_ARGS_START:]))
 
     def _answer(self, kind: str, args: Sequence[str]) -> str:
         """What Music would print for one call of *kind* with *args*."""
         if kind == IS_RUNNING:
             return "true\n" if self.running else "false\n"
+        if kind == READY_PROBE:
+            return "stopped\n"
         if kind == COUNT:
             return f"{self.file_tracks}\n"
         if kind == LOOKUP:
@@ -212,7 +224,11 @@ def run_main(argv: Sequence[str], seams: amr.Wiring | None) -> Outcome:
     *seams* None runs with the real wiring, which a test patches first.
     """
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(contextlib.redirect_stdout(out))
+        stack.enter_context(contextlib.redirect_stderr(err))
+        if refresh_run.time.sleep is _REAL_SLEEP:
+            stack.enter_context(mock.patch.object(refresh_run.time, "sleep"))
         try:
             code = amr.main(list(argv), wiring=seams)
         except SystemExit as stop:

@@ -20,6 +20,8 @@ import app_bundle  # noqa: E402 - on sys.path once _app_fixtures is imported
 import app_host  # noqa: E402 - on sys.path once _app_fixtures is imported
 import app_location  # noqa: E402 - on sys.path once _app_fixtures is imported
 
+_POSIX_INSTALL = "a macOS app is installed only through POSIX private folders"
+
 #: The invented entry script, below the invented checkout.
 _SCRIPT = "invented_tool/invented_tool.py"
 #: The invented app's bundle identifier.
@@ -58,12 +60,20 @@ class RequireAppFolderTest(unittest.TestCase):
         self.data_dir.mkdir(mode=0o700)
         self.uid = self.data_dir.lstat().st_uid
 
+    @unittest.skipUnless(sys.platform == "win32", "a POSIX folder can be private")
+    def test_windows_refuses_every_folder(self) -> None:
+        folder = self.root / "Applications"
+        with self.assertRaisesRegex(app_bundle.Refused, "others can write"):
+            app_location.require_app_folder(folder, self.data_dir, self.uid)
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_missing_folder_is_made_and_returned(self) -> None:
         folder = self.root / "Applications"
         result = app_location.require_app_folder(folder, self.data_dir, self.uid)
         self.assertEqual(result, folder)
         self.assertTrue(folder.is_dir())
 
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_link_is_refused(self) -> None:
         target = self.root / "target"
         target.mkdir()
@@ -80,6 +90,9 @@ class RequireAppFolderTest(unittest.TestCase):
             app_location.require_app_folder(file_path, self.data_dir, self.uid)
         self.assertIn("is not a folder", str(caught.exception))
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX ownership does not exist on Windows"
+    )
     def test_another_users_folder_is_refused(self) -> None:
         folder = self.root / "Applications"
         folder.mkdir()
@@ -87,6 +100,9 @@ class RequireAppFolderTest(unittest.TestCase):
             app_location.require_app_folder(folder, self.data_dir, self.uid + 1)
         self.assertIn("belongs to another user", str(caught.exception))
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX directory modes do not exist on Windows"
+    )
     def test_a_group_writable_folder_is_refused(self) -> None:
         folder = self.root / "Applications"
         folder.mkdir()
@@ -96,6 +112,7 @@ class RequireAppFolderTest(unittest.TestCase):
         self.assertIn("others can write", str(caught.exception))
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o775)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_another_volume_is_refused(self) -> None:
         folder = self.root / "Applications"
         folder.mkdir()
@@ -225,6 +242,42 @@ class AgentsNamingTest(unittest.TestCase):
         plist.write_bytes(plistlib.dumps({"ProgramArguments": [program]}))
         naming, unreadable = app_location.agents_naming(self.bundle, [plist])
         self.assertEqual(naming, ["fallback.name"])
+        self.assertEqual(unreadable, [])
+
+    def test_unwrapped_plist_parse_errors_mark_plist_unreadable(self) -> None:
+        bad = self.agents / "bad-encoding.plist"
+        bad.write_bytes(b'<?xml version="1.0" encoding="nope"?><plist/>')
+        naming, unreadable = app_location.agents_naming(self.bundle, [bad])
+        self.assertEqual(naming, [])
+        self.assertEqual(unreadable, ["bad-encoding.plist"])
+
+    def test_agent_plists_deduplicates_own_plist(self) -> None:
+        first = self.agents / "a.plist"
+        first.write_bytes(b"")
+        result = app_location.agent_plists(self.agents, own=[first])
+        self.assertEqual(result, [first])
+
+    @unittest.skipIf(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        "requires non-root POSIX permissions",
+    )
+    def test_agent_plists_propagates_permission_error_on_unreadable_dir(self) -> None:
+        locked = self.kit.home / "locked_agents"
+        locked.mkdir(mode=0o700)
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            app_location.agent_plists(locked)
+
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
+    def test_agents_naming_matches_symlinked_bundle_path(self) -> None:
+        self.bundle.mkdir(parents=True)
+        alias = self.kit.home / "data-link"
+        alias.symlink_to(self.bundle.parent)
+        program = str(alias / self.bundle.name / "Contents" / "MacOS" / "foo")
+        plist = write_agent(self.agents, "local.invented.symlink", program)
+        naming, unreadable = app_location.agents_naming(self.bundle, [plist])
+        self.assertEqual(naming, ["local.invented.symlink"])
         self.assertEqual(unreadable, [])
 
 

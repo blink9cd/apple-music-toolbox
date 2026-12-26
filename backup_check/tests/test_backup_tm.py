@@ -5,8 +5,9 @@ from __future__ import annotations
 import subprocess
 import sys
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -37,6 +38,13 @@ def _plist(body: str) -> str:
     return f"{_PLIST_HEAD}{body}{_PLIST_TAIL}"
 
 
+#: Broken plists that ``plistlib`` answers with an unusual exception type.
+_ODD_PLISTS = (
+    _plist("<date>not a date</date>"),
+    _PLIST_HEAD.replace("UTF-8", "no-such-encoding") + "<dict/>" + _PLIST_TAIL,
+)
+
+
 def _completed(
     args: list[str],
     *,
@@ -47,6 +55,13 @@ def _completed(
     """Build a ``CompletedProcess`` fixture."""
     return subprocess.CompletedProcess(
         args=args, returncode=returncode, stdout=stdout, stderr=stderr
+    )
+
+
+def _latest(now: datetime, run: tm.Runner) -> tm.LatestBackup:
+    """Call ``latest_backup`` with a preferences reader that must not be needed."""
+    return tm.latest_backup(
+        now=now, run=run, read_last=mock.Mock(side_effect=AssertionError)
     )
 
 
@@ -83,6 +98,12 @@ class ParseIsExcludedTest(unittest.TestCase):
         for xml in bad_inputs:
             with self.subTest(xml=xml[:40]):
                 with self.assertRaises(tm.TmError):
+                    tm.parse_is_excluded(xml)
+
+    def test_a_bad_date_or_encoding_is_a_tm_error(self) -> None:
+        for xml in _ODD_PLISTS:
+            with self.subTest(xml=xml[:50]):
+                with self.assertRaisesRegex(tm.TmError, "invalid XML plist"):
                     tm.parse_is_excluded(xml)
 
     @given(_XML_TEXT)
@@ -153,6 +174,12 @@ class ParseDestinationsTest(unittest.TestCase):
         for xml in bad_inputs:
             with self.subTest(xml=xml[:50]):
                 with self.assertRaises(tm.TmError):
+                    tm.parse_destinations(xml)
+
+    def test_a_bad_date_or_encoding_is_a_tm_error(self) -> None:
+        for xml in _ODD_PLISTS:
+            with self.subTest(xml=xml[:50]):
+                with self.assertRaisesRegex(tm.TmError, "invalid XML plist"):
                     tm.parse_destinations(xml)
 
     @given(_XML_TEXT)
@@ -287,13 +314,13 @@ class TmutilRunnerCallsTest(unittest.TestCase):
         ) -> subprocess.CompletedProcess[str]:
             return _completed(argv, stdout="/Volumes/Backup/2026-12-10-080000.backup\n")
 
-        result = tm.latest_backup(now=datetime(2026, 12, 13, 12, 0, 0), run=fake_run)
+        result = _latest(datetime(2026, 12, 13, 12, 0, 0), fake_run)
         self.assertEqual(
             result,
             tm.LatestBackup(timestamp=datetime(2026, 12, 10, 8, 0, 0), age_days=3),
         )
 
-        future = tm.latest_backup(now=datetime(2026, 12, 9, 8, 0, 0), run=fake_run)
+        future = _latest(datetime(2026, 12, 9, 8, 0, 0), fake_run)
         self.assertEqual(future.age_days, 0)
 
     def test_latest_backup_fda_required_raises_fda_error(self) -> None:
@@ -307,7 +334,93 @@ class TmutilRunnerCallsTest(unittest.TestCase):
             )
 
         with self.assertRaises(tm.FdaRequiredError):
-            tm.latest_backup(now=datetime(2026, 12, 13, 12, 0, 0), run=fda_run)
+            _latest(datetime(2026, 12, 13, 12, 0, 0), fda_run)
+
+    def test_latest_backup_ignores_fda_text_when_returncode_is_zero(self) -> None:
+        def ok_run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            return _completed(
+                argv,
+                returncode=0,
+                stdout="/Volumes/Full Disk Access Backup/2026-12-10-080000.backup\n",
+            )
+
+        result = _latest(datetime(2026, 12, 12, 8, 0, 0), ok_run)
+        self.assertEqual(result.age_days, 2)
+
+    def test_latest_backup_handles_dst_transition_without_naive_skew(self) -> None:
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("America/New_York")
+
+        # 2026-03-08 is US spring-forward (23-hour day): 00:00 EST to 00:00 EDT is 23h.
+        def dst_run(
+            argv: list[str], timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            return _completed(
+                argv,
+                returncode=0,
+                stdout="/Volumes/Backup/2026-03-08-000000.backup\n",
+            )
+
+        now = datetime(2026, 3, 9, 0, 0, 0, tzinfo=tz)
+        result = _latest(now, dst_run)
+        self.assertEqual(result.age_days, 0)
+
+    def test_latest_backup_fixed_offset_now_uses_historical_offset(self) -> None:
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("America/New_York")
+
+        def dst_run(
+            argv: list[str], timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            return _completed(
+                argv,
+                returncode=0,
+                stdout="/Volumes/Backup/2026-03-08-000000.backup\n",
+            )
+
+        # Fixed-offset EDT (-04:00) as returned by datetime.now().astimezone();
+        # 2026-03-08 00:00 was EST (-05:00), so elapsed time is 23h -> 0 days.
+        now = datetime(2026, 3, 9, 0, 0, 0, tzinfo=timezone(timedelta(hours=-4)))
+        result = tm.latest_backup(
+            now=now,
+            run=dst_run,
+            read_last=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
+            to_aware=lambda dt: dt.replace(tzinfo=tz),
+        )
+        self.assertEqual(result.age_days, 0)
+
+        # Default to_aware=None with fixed-offset now resolves historical offset via
+        # system_localize even when a custom to_local is supplied.
+        with mock.patch.object(
+            tm, "system_localize", side_effect=lambda dt: dt.replace(tzinfo=tz)
+        ):
+            result_default = tm.latest_backup(
+                now=now,
+                run=dst_run,
+                read_last=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
+                to_local=lambda dt: dt,
+            )
+        self.assertEqual(result_default.age_days, 0)
+
+        # Explicit UTC now stays UTC without consulting system_localize.
+        utc_now = datetime(2026, 3, 9, 0, 0, 0, tzinfo=timezone.utc)
+        with mock.patch.object(
+            tm, "system_localize", side_effect=AssertionError("must not localize UTC")
+        ):
+            result_utc = tm.latest_backup(
+                now=utc_now,
+                run=dst_run,
+                read_last=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+        self.assertEqual(result_utc.age_days, 1)
+        self.assertIsNotNone(tm.system_localize(datetime(2026, 3, 8, 0, 0, 0)).tzinfo)
+
+    def test_parse_is_excluded_rejects_oversized_xml(self) -> None:
+        oversized = "x" * (tm.MAX_PLIST_XML_BYTES + 1)
+        with self.assertRaisesRegex(tm.TmError, "exceeds"):
+            tm.parse_is_excluded(oversized)
 
     def test_latest_backup_nonzero_unparseable_and_os_error_raise_tm_error(
         self,
@@ -320,7 +433,7 @@ class TmutilRunnerCallsTest(unittest.TestCase):
             )
 
         with self.assertRaises(tm.TmError):
-            tm.latest_backup(now=datetime(2026, 12, 13, 12, 0, 0), run=nonzero)
+            _latest(datetime(2026, 12, 13, 12, 0, 0), nonzero)
 
         def unparseable(
             argv: list[str], timeout: float
@@ -328,7 +441,7 @@ class TmutilRunnerCallsTest(unittest.TestCase):
             return _completed(argv, returncode=0, stdout="/Volumes/Backup/bad-name\n")
 
         with self.assertRaises(tm.TmError):
-            tm.latest_backup(now=datetime(2026, 12, 13, 12, 0, 0), run=unparseable)
+            _latest(datetime(2026, 12, 13, 12, 0, 0), unparseable)
 
         def missing_binary(
             argv: list[str], timeout: float
@@ -336,7 +449,7 @@ class TmutilRunnerCallsTest(unittest.TestCase):
             raise FileNotFoundError("tmutil missing")
 
         with self.assertRaises(tm.TmError):
-            tm.latest_backup(now=datetime(2026, 12, 13, 12, 0, 0), run=missing_binary)
+            _latest(datetime(2026, 12, 13, 12, 0, 0), missing_binary)
 
 
 if __name__ == "__main__":

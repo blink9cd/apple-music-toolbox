@@ -127,6 +127,11 @@ class ParseTrackRowsTest(unittest.TestCase):
         self.assertEqual(track.location, "")
         self.assertIsNone(track.duration_ms)
 
+    def test_nul_byte_in_text_field_is_unparsed(self) -> None:
+        row = _track_row(name="bad\x00title")
+        parsed = cr.parse_track_rows(row + "\n")
+        self.assertEqual(parsed, cr.ParsedTracks((), 1))
+
     def test_escaped_text_fields_round_trip(self) -> None:
         awkward = "Alpha\tBeta\nGamma\rDelta\x1f100%25"
         track = replace(

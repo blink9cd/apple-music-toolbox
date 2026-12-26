@@ -18,13 +18,13 @@ sys.path[:0] = [str(_HERE), str(_HERE.parent)]
 import tag_refresh as amr  # noqa: E402 - import follows the sys.path bootstrap above
 import cli_fixtures as cf  # noqa: E402 - import follows the sys.path bootstrap above
 
-_OK, _PARTIAL, _INTERRUPTED = 0, 1, 130
-#: A library of three batches, the last one short.
-_TOTAL = 1203
+_OK, _PARTIAL, _USAGE, _INTERRUPTED = 0, 1, 2, 130
+#: A library of three default batches (100, 100, 43), the last one short.
+_TOTAL = 243
 
 
 class WholeLibraryTest(unittest.TestCase):
-    """The probe, then the count, then one refresh per batch of 500."""
+    """The probe, then the count, then one refresh per batch of 100."""
 
     def run_library(self, music: cf.FakeMusic, *extra: str) -> cf.Outcome:
         """Run ``--whole-library`` with *extra* options against *music*."""
@@ -39,13 +39,35 @@ class WholeLibraryTest(unittest.TestCase):
         )
         self.assertEqual(
             music.args_of(cf.REFRESH_RANGE),
-            [["1", "500"], ["501", "1000"], ["1001", "1203"]],
+            [["1", "100"], ["101", "200"], ["201", "243"]],
         )
         self.assertEqual(
             result.stdout,
-            "whole library: refreshed 1203 of 1203 file tracks in 3 batches\ntotal: refreshed 1203 of 1203 file tracks\n",
+            "whole library: refreshed 243 of 243 file tracks in 3 batches\ntotal: refreshed 243 of 243 file tracks\n",
         )
-        self.assertIn("batch 2/3: tracks 501-1000", result.stderr)
+        self.assertIn("batch 2/3: tracks 101-200", result.stderr)
+
+    def test_batch_size_overrides_the_default_batch_count(self) -> None:
+        music = cf.FakeMusic(file_tracks=120)
+        result = self.run_library(music, "--batch-size", "50")
+        self.assertEqual(result.code, _OK)
+        self.assertEqual(
+            music.args_of(cf.REFRESH_RANGE),
+            [["1", "50"], ["51", "100"], ["101", "120"]],
+        )
+
+    def test_bad_batch_size_values_and_explicit_mode_are_refused(self) -> None:
+        for argv in (
+            ["--whole-library", "--batch-size", "0"],
+            ["--whole-library", "--batch-size", "-5"],
+            ["--whole-library", "--batch-size", "abc"],
+            ["--track", "/a.mp3", "--batch-size", "50"],
+        ):
+            with self.subTest(argv=argv):
+                music = cf.FakeMusic()
+                result = cf.run_main(argv, cf.wiring(music))
+                self.assertEqual(result.code, _USAGE)
+                self.assertEqual(music.calls, [])
 
     def test_a_dry_run_counts_and_refreshes_nothing(self) -> None:
         music = cf.FakeMusic(file_tracks=_TOTAL)
@@ -54,7 +76,7 @@ class WholeLibraryTest(unittest.TestCase):
         self.assertEqual(music.kinds(), [cf.IS_RUNNING, cf.COUNT])
         self.assertEqual(
             result.stdout,
-            "whole library: would refresh 1203 of 1203 file tracks in 3 batches\ntotal: would refresh 1203 of 1203 file tracks\n",
+            "whole library: would refresh 243 of 243 file tracks in 3 batches\ntotal: would refresh 243 of 243 file tracks\n",
         )
 
     def test_an_empty_library_refreshes_nothing_and_succeeds(self) -> None:
@@ -79,11 +101,11 @@ class WholeLibraryTest(unittest.TestCase):
                 lines = result.stdout.splitlines()
                 self.assertEqual(
                     lines[0],
-                    "whole library: refreshed 500 of 1203 file tracks in 3 batches",
+                    "whole library: refreshed 100 of 243 file tracks in 3 batches",
                 )
-                self.assertEqual(lines[1], "not refreshed (stopped): tracks 501-1203")
+                self.assertEqual(lines[1], "not refreshed (stopped): tracks 101-243")
                 self.assertTrue(lines[2].startswith("stopped at a timeout: "), lines[2])
-                self.assertEqual(lines[3], "total: refreshed 500 of 1203 file tracks")
+                self.assertEqual(lines[3], "total: refreshed 100 of 243 file tracks")
 
     def test_a_failed_batch_is_reported_and_the_rest_still_run(self) -> None:
         music = cf.FakeMusic(
@@ -94,9 +116,9 @@ class WholeLibraryTest(unittest.TestCase):
         self.assertEqual(music.kinds().count(cf.REFRESH_RANGE), 3)
         self.assertEqual(
             result.stdout,
-            "whole library: refreshed 703 of 1203 file tracks in 3 batches\n"
-            f"error: tracks 1-500: {cf.FAILED_REASON}\n"
-            "total: refreshed 703 of 1203 file tracks\n",
+            "whole library: refreshed 143 of 243 file tracks in 3 batches\n"
+            f"error: tracks 1-100: {cf.FAILED_REASON}\n"
+            "total: refreshed 143 of 243 file tracks\n",
         )
 
     def test_a_count_that_fails_ends_the_run_with_nothing_refreshed(self) -> None:
@@ -126,18 +148,18 @@ class WholeLibraryTest(unittest.TestCase):
         self.assertEqual(result.code, _INTERRUPTED)
         self.assertEqual(
             result.stdout,
-            "whole library: refreshed 1000 of 1203 file tracks in 3 batches\n"
-            "not refreshed (stopped): tracks 1001-1203\n"
+            "whole library: refreshed 200 of 243 file tracks in 3 batches\n"
+            "not refreshed (stopped): tracks 201-243\n"
             "stopped: interrupted (Ctrl-C)\n"
-            "total: refreshed 1000 of 1203 file tracks\n",
+            "total: refreshed 200 of 243 file tracks\n",
         )
 
     def test_ctrl_c_in_a_progress_line_still_reports_and_exits_130(self) -> None:
         # The second notice is batch 1's progress line, before its call; the third is
         # batch 2's, after batch 1 finished.
         cases = {
-            2: ("refreshed 0", "tracks 1-1203", 0),
-            3: ("refreshed 500", "tracks 501-1203", 1),
+            2: ("refreshed 0", "tracks 1-243", 0),
+            3: ("refreshed 100", "tracks 101-243", 1),
         }
         for nth, (done, left, calls) in cases.items():
             with self.subTest(nth=nth):
@@ -148,10 +170,10 @@ class WholeLibraryTest(unittest.TestCase):
                 self.assertEqual(music.kinds().count(cf.REFRESH_RANGE), calls)
                 self.assertEqual(
                     result.stdout,
-                    f"whole library: {done} of 1203 file tracks in 3 batches\n"
+                    f"whole library: {done} of 243 file tracks in 3 batches\n"
                     f"not refreshed (stopped): {left}\n"
                     "stopped: interrupted (Ctrl-C)\n"
-                    f"total: {done} of 1203 file tracks\n",
+                    f"total: {done} of 243 file tracks\n",
                 )
 
     def test_ctrl_c_in_the_counting_line_reports_every_track_left(self) -> None:

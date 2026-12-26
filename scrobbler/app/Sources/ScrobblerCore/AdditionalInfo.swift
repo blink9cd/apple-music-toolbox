@@ -22,6 +22,20 @@ public enum LsMediaType: String, Codable, Sendable {
   case other
 }
 
+/// The device form factor, the `ls_device_type` key.
+public enum LsDeviceType: String, Codable, Sendable {
+  /// A desktop computer.
+  case desktop
+  /// A laptop computer.
+  case laptop
+  /// A phone.
+  case phone
+  /// A tablet.
+  case tablet
+  /// Any other device form factor.
+  case other
+}
+
 /// The player's state, the `ls_state` key of a now-playing item.
 public enum LsState: String, Codable, Sendable {
   /// Playing.
@@ -102,6 +116,14 @@ public struct AdditionalInfo: Codable, Equatable, Sendable {
   public var lsPersistentID: String?
   /// The streaming catalog's ID for the track.
   public var lsCatalogID: String?
+  /// Which streaming catalog `ls_catalog_id` belongs to; requires `ls_source` to be `catalog`.
+  public var lsCatalogProvider: String?
+  /// An HTTPS URL for the track's cover artwork.
+  public var lsArtworkUrl: String?
+  /// Human-readable label for the device that played the track.
+  public var lsDevice: String?
+  /// Broad form factor of the device that played the track.
+  public var lsDeviceType: LsDeviceType?
   /// The ID of one play, lowercase, shared by every piece of it.
   public var lsPlayID: String?
   /// The album artist, when it differs from the track artist.
@@ -205,6 +227,10 @@ public struct AdditionalInfo: Codable, Equatable, Sendable {
     case lsFilePath = "ls_file_path"
     case lsPersistentID = "ls_persistent_id"
     case lsCatalogID = "ls_catalog_id"
+    case lsCatalogProvider = "ls_catalog_provider"
+    case lsArtworkUrl = "ls_artwork_url"
+    case lsDevice = "ls_device"
+    case lsDeviceType = "ls_device_type"
     case lsPlayID = "ls_play_id"
     case lsAlbumArtist = "ls_album_artist"
     case lsDiscNumber = "ls_disc_number"

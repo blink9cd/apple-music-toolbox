@@ -61,6 +61,27 @@ class FragmentTest(unittest.TestCase):
                 "NARROW": "@media (max-width: 48rem)",
             },
         )
+        lasts = {
+            name: next(
+                line.strip().split(" {")[0]
+                for line in reversed(text.splitlines())
+                if " {" in line
+            )
+            for name, text in FRAGMENTS.items()
+        }
+        self.assertEqual(
+            lasts,
+            {
+                "THEME": ":root",
+                "SHELL": ".shell",
+                "TABS": ".panel > h3",
+                "CARDS": ".card",
+                "ITEMS": ".item .when",
+                "TABLES": ".tablecard",
+                "EXTRAS": ".capped",
+                "NARROW": ".item",
+            },
+        )
 
     def test_the_theme_carries_both_schemes(self) -> None:
         self.assertIn("--accent: #008080;", kit.THEME)
@@ -145,7 +166,8 @@ class PolicyTest(unittest.TestCase):
     def test_the_policy_allows_only_the_hashed_style(self) -> None:
         self.assertEqual(
             kit.policy(""),
-            f"default-src 'none'; style-src 'sha256-{EMPTY_SHA256}'",
+            f"default-src 'none'; style-src 'sha256-{EMPTY_SHA256}'; "
+            "base-uri 'none'; form-action 'none'",
         )
 
 

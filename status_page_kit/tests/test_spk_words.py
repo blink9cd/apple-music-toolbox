@@ -36,6 +36,15 @@ class TimeTest(unittest.TestCase):
     def test_the_full_stamp(self) -> None:
         self.assertEqual(kit.full_time(WHEN, TZ), "2026-11-24 13:07")
 
+    def test_naive_datetime_is_refused(self) -> None:
+        naive = datetime(2026, 11, 24, 11, 7)
+        with self.assertRaises(ValueError):
+            kit.local_time(naive, TZ, date(2026, 11, 24))
+        with self.assertRaises(ValueError):
+            kit.full_time(naive, TZ)
+        with self.assertRaises(ValueError):
+            kit.utc_text(naive)
+
 
 class AgeTest(unittest.TestCase):
     """An age in its largest readable unit, never negative."""
@@ -61,6 +70,12 @@ class AgeTest(unittest.TestCase):
         self.assertEqual(kit.ago(40), "40 s ago")
         self.assertEqual(kit.ago(None), kit.AGE_UNKNOWN)
         self.assertEqual(kit.AGE_UNKNOWN, "age unknown")
+
+    def test_non_finite_seconds_return_unknown_placeholders(self) -> None:
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                self.assertEqual(kit.age(value), kit.DASH)
+                self.assertEqual(kit.ago(value), kit.AGE_UNKNOWN)
 
 
 class PlaceholderTest(unittest.TestCase):

@@ -29,7 +29,7 @@
     },
     "track_metadata": {
       "type": "object",
-      "required": ["artist_name", "track_name", "additional_info"],
+      "required": ["artist_name", "track_name"],
       "properties": {
         "artist_name": { "$ref": "#/$defs/text" },
         "track_name": { "$ref": "#/$defs/text" },
@@ -110,6 +110,30 @@
         "ls_catalog_id": {
           "description": "The streaming catalog's ID for the track, in place of a path; required when ls_source is catalog.",
           "$ref": "#/$defs/text"
+        },
+        "ls_catalog_provider": {
+          "description": "Which streaming catalog ls_catalog_id belongs to; omitting it with ls_source catalog means apple_music. Requires ls_source to be catalog.",
+          "type": "string",
+          "enum": ["apple_music", "spotify", "youtube_music"]
+        },
+        "ls_artwork_url": {
+          "description": "An HTTPS URL for the track's cover artwork.",
+          "type": "string",
+          "pattern": "^https://\\S+$",
+          "minLength": 10,
+          "maxLength": 2048
+        },
+        "ls_device": {
+          "description": "Human-readable label for the device that played the track, trimmed of leading and trailing whitespace.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^\\S(?:.*\\S)?$"
+        },
+        "ls_device_type": {
+          "description": "Broad form factor of the device that played the track.",
+          "type": "string",
+          "enum": ["desktop", "laptop", "phone", "tablet", "other"]
         },
         "ls_play_id": {
           "description": "A unique ID for one play, shared by every piece of that play. Lowercase only: the scrobbler lowercases its UUID (Swift writes uppercase), so the repeat key compares equal for the same play.",
@@ -248,6 +272,13 @@
         {
           "if": { "properties": { "ls_source": { "const": "catalog" } }, "required": ["ls_source"] },
           "then": { "required": ["ls_catalog_id"] }
+        },
+        {
+          "if": { "required": ["ls_catalog_provider"] },
+          "then": {
+            "properties": { "ls_source": { "const": "catalog" } },
+            "required": ["ls_source"]
+          }
         }
       ]
     }

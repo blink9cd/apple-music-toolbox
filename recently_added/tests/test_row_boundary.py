@@ -40,9 +40,11 @@ _TODAY = dt.date(2000, 6, 15)
 
 
 def _rows(*lines: str) -> recently_added.Runner:
-    """A fake `run` whose Music.app answers with exactly these rows, one per line."""
+    """A fake `run` answering the running probe true, then these rows, one per line."""
 
-    def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
         return _completed(0, "".join(f"{line}\n" for line in lines))
 
     return run

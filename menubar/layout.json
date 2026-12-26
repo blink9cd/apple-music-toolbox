@@ -12,5 +12,6 @@
   "launch_agents_dir": "Library/LaunchAgents",
   "scrobbler_label": "local.listensmith.scrobbler",
   "curation_label": "local.music-curation-export.daily",
-  "backup_label": "local.music-backup-check.daily"
+  "backup_label": "local.music-backup-check.daily",
+  "baseline_label": "local.music-play-count-baseline.daily"
 }

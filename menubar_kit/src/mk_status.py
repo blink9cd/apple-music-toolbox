@@ -7,7 +7,8 @@ judge" (exit 2, which outranks it: a check got no answer), and a report's exit c
 follows its worst reason. `report_json` prints the report as the one JSON object a
 client (the tray itself, say) reads, one line of ASCII with its keys always in the same
 order, and `format_lines` as the text form, its verdict line led by the tool's name or by
-the `stem` an app passes.
+the `stem` an app passes. Those report types and printers live in the platform-neutral
+`status_report` library and are re-exported here, so a caller reaches them as before.
 
 The checks are small and each returns its rows and reasons, so an app composes them with
 its own: `check_switch` (the agent's switch in launchd's override record; an agent
@@ -19,147 +20,82 @@ install when it passes one, so an app re-signed by another identity reads
 `launchd_agent.print_fields`. A running app is healthy, and so is one not running whose
 last exit was 0 or that has not exited yet: Quit exits 0 and keeps the app closed until
 the next login. One whose last exit code was not 0, or that a signal ended (a crash),
-needs attention. The print's text is an undocumented format, so a print these fields
-cannot be read from shows "unknown" and adds no reason: the agent's loaded state, read
-from launchctl's exit code, is the documented signal. The launch constraint is shown as a
-row and never a reason: install already warned about a cdhash one.
+needs attention. A launchctl or codesign call that ran past its bound cannot judge and is
+never a fault: a busy machine answers late. Its reason is marked `timed_out`, so a report with
+nothing else wrong exits 75 (`EXIT_TIMED_OUT`), and a real problem keeps its own code. An
+app passes `check_switch`'s reasons on to `check_agent`, so an absent agent whose switch was
+not read in time is a timeout too, not a fault: it may be switched off. The
+print's text is an undocumented format, so a print these fields cannot be read from shows
+"unknown" and adds no reason: the agent's loaded state, read from launchctl's exit code, is
+the documented signal. The launch constraint is shown as a row and never a reason: install
+already warned about a cdhash one.
 
 Entry point assumptions: imported by the kit's modules, with `src/`, signed_app's
 ``src/`` and the shared libraries on `sys.path`, as `menubar_kit.py` arranges. Standard
-library plus `launchd_agent` and signed_app's `Host` and `app_bundle`.
+library plus `status_report`, `launchd_agent`, and signed_app's `Host` and `app_bundle`.
 """
 
 from __future__ import annotations
 
-import json
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import app_bundle
 import app_location
 import launchd_agent
+import mk_libs
 from app_host import Host
 
-#: The version of the status JSON object `report_json` builds.
-JSON_FORMAT: Final = 1
-NEEDS_ATTENTION: Final = "needs attention"
-CANNOT_JUDGE: Final = "cannot judge"
-EXIT_HEALTHY, EXIT_ATTENTION, EXIT_CANNOT_JUDGE = 0, 1, 2
-#: The verdict each exit code prints as; a reason's kind is the verdict of its code.
-_VERDICTS: Final = {
-    EXIT_HEALTHY: "healthy",
-    EXIT_ATTENTION: NEEDS_ATTENTION,
-    EXIT_CANNOT_JUDGE: CANNOT_JUDGE,
-}
-#: The verdict and summary of an agent the user switched off; its exit code is 0.
-OFF_VERDICT: Final = "off"
-OFF_SUMMARY: Final = "off (switched off)"
-#: The bound on one codesign --verify of the installed app.
-VERIFY_TIMEOUT_S: Final = 10.0
+# Callers that put menubar_kit/src on sys.path directly (without importing menubar_kit.py)
+# still need status_report reachable before the re-exports below run.
+mk_libs.install(Path(__file__).resolve(), ("status_report",))
+
+# The report types live in the platform-neutral status_report, so a tray on another
+# platform builds the same report without these macOS imports. Each is re-exported here
+# (the redundant alias marks it as such) so every caller of mk_status keeps its names.
+from status_report import (  # noqa: E402 - on sys.path once mk_libs.install runs above
+    CANNOT_JUDGE as CANNOT_JUDGE,
+    EXIT_ATTENTION as EXIT_ATTENTION,
+    EXIT_CANNOT_JUDGE as EXIT_CANNOT_JUDGE,
+    EXIT_HEALTHY as EXIT_HEALTHY,
+    EXIT_TIMED_OUT as EXIT_TIMED_OUT,
+    JSON_FORMAT as JSON_FORMAT,
+    NEEDS_ATTENTION as NEEDS_ATTENTION,
+    OFF_SUMMARY as OFF_SUMMARY,
+    OFF_VERDICT as OFF_VERDICT,
+    Reason as Reason,
+    Row as Row,
+    StatusReport as StatusReport,
+    format_lines as format_lines,
+    off_report as off_report,
+    report_json as report_json,
+)
+
+#: The bound on one launchctl call here, shorter than launchd_agent's own. A caller stops a
+#: whole status at 90 s, and one stopped prints nothing, so a real problem that a later check
+#: would have found is lost: the most calls a tray makes (its switch, two agents, and
+#: codesign) end within 75 s together, even when every one hangs.
+CALL_TIMEOUT_S: Final = 15.0
+#: The bound on one codesign --verify of the installed app, which reads the whole bundle and
+#: so is slow on a busy machine: the rest of those 75 s.
+VERIFY_TIMEOUT_S: Final = 30.0
 #: launchctl print's state for a running process; any other is shown as printed.
 RUNNING: Final = "running"
 #: The process row when the print has no state field.
 PROCESS_UNKNOWN: Final = "unknown"
 #: The row of a switch that cannot be read.
 SWITCH_UNREADABLE_ROW: Final = ("switch", "unreadable")
+#: Why a check has no answer when launchctl ran past its bound.
+LATE: Final = "launchctl did not answer in time"
 #: The app row of a valid signature by another signer than the requirement names.
 SIGNER_MISMATCH: Final = "signer does not match"
 
-Row = tuple[str, str]
 
-
-@dataclass(frozen=True)
-class Reason:
-    """One thing wrong: its kind (`NEEDS_ATTENTION` or `CANNOT_JUDGE`) and its text."""
-
-    kind: str
-    text: str
-
-    def __post_init__(self) -> None:
-        """Refuse any kind the JSON does not name."""
-        if self.kind not in (NEEDS_ATTENTION, CANNOT_JUDGE):
-            raise ValueError(f"reason kind must be one of two, not {self.kind!r}")
-
-
-@dataclass(frozen=True)
-class StatusReport:
-    """What a tool's status shows: whose it is, the rows, the reasons, and whether off.
-
-    `off` marks an agent the user switched off on purpose: it exits 0 with the verdict
-    `off`, and carries no reasons, since nothing is wrong with a choice.
-    """
-
-    tool: str
-    rows: tuple[Row, ...]
-    reasons: tuple[Reason, ...]
-    off: bool = False
-
-    def __post_init__(self) -> None:
-        """Refuse an off report with reasons: its exit code would contradict its verdict."""
-        if self.off and self.reasons:
-            raise ValueError("an off report carries no reasons")
-
-    @property
-    def exit_code(self) -> int:
-        """2 when any reason cannot judge, else 1 when any needs attention, else 0."""
-        kinds = {reason.kind for reason in self.reasons}
-        if CANNOT_JUDGE in kinds:
-            return EXIT_CANNOT_JUDGE
-        return EXIT_ATTENTION if kinds else EXIT_HEALTHY
-
-    @property
-    def verdict(self) -> str:
-        """``off`` for a switched-off agent, else the verdict its exit code names."""
-        return OFF_VERDICT if self.off else _VERDICTS[self.exit_code]
-
-
-def off_report(tool: str, rows: tuple[Row, ...] = ()) -> StatusReport:
-    """The report of an agent the user switched off: exit 0, verdict ``off``."""
-    return StatusReport(tool, rows, (), off=True)
-
-
-def _summary(report: StatusReport) -> str:
-    """`OFF_SUMMARY` when off, else the first reason's text, else the verdict."""
-    if report.off:
-        return OFF_SUMMARY
-    return report.reasons[0].text if report.reasons else report.verdict
-
-
-def report_json(report: StatusReport) -> str:
-    """`report` as one line of ASCII JSON; the summary is the first reason, or the verdict.
-
-    An off report's summary is `OFF_SUMMARY`. ASCII escapes keep any text's line breaks
-    and non-ASCII letters inside the one line.
-    """
-    reasons = [{"kind": reason.kind, "text": reason.text} for reason in report.reasons]
-    made = {
-        "format": JSON_FORMAT,
-        "tool": report.tool,
-        "exit_code": report.exit_code,
-        "verdict": report.verdict,
-        "summary": _summary(report),
-        "rows": [[label, value] for label, value in report.rows],
-        "reasons": reasons,
-    }
-    return json.dumps(made, ensure_ascii=True)
-
-
-def format_lines(report: StatusReport, *, stem: str | None = None) -> list[str]:
-    """What the text form prints: the verdict, each reason, then the rows.
-
-    The verdict line starts with `stem`, or with the report's tool name when no stem is
-    given; an app whose command line is not its tool name passes the words it prints.
-    """
-    code = report.exit_code
-    verdict = OFF_SUMMARY if report.off else _VERDICTS[code]
-    lines = [f"{report.tool if stem is None else stem}: {verdict} (exit {code})"]
-    lines += [f"- {reason.kind}: {reason.text}" for reason in report.reasons]
-    lines += ["", "| Item | State |", "| --- | --- |"]
-    lines += [f"| {label} | {value} |" for label, value in report.rows]
-    return lines
+def _launchctl(host: Host) -> launchd_agent.Launchctl:
+    """`host`'s launchctl, each call bounded at `CALL_TIMEOUT_S` or its own shorter limit."""
+    return launchd_agent.capped(host.launchctl, CALL_TIMEOUT_S)
 
 
 def process_judgment(fields: launchd_agent.PrintFields) -> tuple[str, str | None]:
@@ -180,21 +116,33 @@ def process_judgment(fields: launchd_agent.PrintFields) -> tuple[str, str | None
     return fields.state, None
 
 
-def check_agent(host: Host, label: str) -> tuple[list[Row], list[Reason]]:
+def _not_loaded(state: launchd_agent.AgentState, switch: Sequence[Reason]) -> Reason:
+    """Why an agent that is not loaded is wrong: a fault, unless its switch was read late."""
+    if any(reason.timed_out for reason in switch):
+        why = f"the agent is {state.value}, and it may be switched off: {LATE}"
+        return Reason(CANNOT_JUDGE, why, timed_out=True)
+    return Reason(NEEDS_ATTENTION, f"the agent is {state.value}, not loaded")
+
+
+def check_agent(
+    host: Host, label: str, *, switch: Sequence[Reason] = ()
+) -> tuple[list[Row], list[Reason]]:
     """The agent's, its process's and its launch constraint's rows, and any reasons.
 
-    Absent or a failed app needs attention; an unexpected answer cannot judge.
+    Absent or a failed app needs attention; an unexpected or a late answer cannot judge.
+    `switch` is the reasons `check_switch` gave for this agent. When one says the read was
+    late, nobody knows whether an absent agent is broken or switched off, so its absence
+    is a timeout too; without it, an absent agent always needs attention.
     """
-    reading = launchd_agent.print_service(host.launchctl, label)
+    reading = launchd_agent.print_service(_launchctl(host), label)
     state = reading.state
     if state is launchd_agent.AgentState.UNKNOWN:
+        why = LATE if reading.timed_out else "launchctl gave an unexpected answer"
         return [("agent", state.value)], [
-            Reason(CANNOT_JUDGE, "launchctl gave an unexpected answer")
+            Reason(CANNOT_JUDGE, why, timed_out=reading.timed_out)
         ]
     if state is not launchd_agent.AgentState.LOADED:
-        return [("agent", state.value)], [
-            Reason(NEEDS_ATTENTION, f"the agent is {state.value}, not loaded")
-        ]
+        return [("agent", state.value)], [_not_loaded(state, switch)]
     process, problem = process_judgment(launchd_agent.print_fields(reading.stdout))
     rows = [
         ("agent", state.value),
@@ -256,11 +204,9 @@ def _check_bundle(
             timeout=VERIFY_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        return [("app", "unchecked")], [
-            Reason(
-                CANNOT_JUDGE, f"codesign did not finish within {VERIFY_TIMEOUT_S:g} s"
-            )
-        ]
+        # No number: a caller's host may give codesign less than this module's limit.
+        late = "codesign did not finish in time"
+        return [("app", "unchecked")], [Reason(CANNOT_JUDGE, late, timed_out=True)]
     except OSError as error:
         return [("app", "unchecked")], [
             Reason(CANNOT_JUDGE, f"codesign could not run: {error}")
@@ -299,13 +245,17 @@ def check_app(
 def check_switch(host: Host, label: str) -> tuple[bool, list[Row], list[Reason]]:
     """Whether the agent is switched off, with the rows and reasons of reading that.
 
-    A switch that cannot be read needs attention and is taken as on, so the checks after
-    it still run and say what they find, rather than the report becoming "cannot judge".
+    A switch that cannot be read is taken as on, so the checks after it still run and say
+    what they find. A read that failed needs attention, rather than the report becoming
+    "cannot judge"; one that only timed out says nothing about the agent, so it cannot judge.
     """
     try:
-        return launchd_agent.is_disabled(host.launchctl, label), [], []
+        return launchd_agent.is_disabled(_launchctl(host), label), [], []
+    except launchd_agent.LaunchdTimeout:
+        why = f"the agent's switch was not read: {LATE}"
+        reason = Reason(CANNOT_JUDGE, why, timed_out=True)
     except launchd_agent.LaunchdError:
         reason = Reason(
             NEEDS_ATTENTION, "whether the agent is switched off cannot be read"
         )
-        return False, [SWITCH_UNREADABLE_ROW], [reason]
+    return False, [SWITCH_UNREADABLE_ROW], [reason]

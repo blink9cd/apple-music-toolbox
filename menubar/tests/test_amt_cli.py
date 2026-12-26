@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -34,6 +35,47 @@ class CliPairingTest(unittest.TestCase):
             self._run(["--mode", "version", "--out-dir", str(self.kit.home)]), 2
         )
         self.assertEqual(self._run(["--mode", "version", "--no-sign"]), 2)
+        self.assertEqual(
+            self._run(
+                ["--mode", "version", "--portable-formula", "apple-music-toolbox"]
+            ),
+            2,
+        )
+        self.assertEqual(self._run(["--mode", "version", "--secure-timestamp"]), 2)
+        self.assertEqual(
+            self._run(["--mode", "version", "--notarize-profile", "prof"]), 2
+        )
+
+    def test_notarize_profile_requires_sign_and_secure_timestamp(self) -> None:
+        out_dir = str(self.kit.home / "out")
+        self.assertEqual(
+            self._run(
+                [
+                    "--mode",
+                    "build",
+                    "--out-dir",
+                    out_dir,
+                    "--no-sign",
+                    "--secure-timestamp",
+                    "--notarize-profile",
+                    "prof",
+                ]
+            ),
+            2,
+        )
+        self.assertEqual(
+            self._run(
+                [
+                    "--mode",
+                    "build",
+                    "--out-dir",
+                    out_dir,
+                    "--notarize-profile",
+                    "prof",
+                ]
+            ),
+            2,
+        )
 
     def test_format_forbidden_outside_status(self) -> None:
         self.assertEqual(self._run(["--mode", "version", "--format", "json"]), 2)
@@ -90,6 +132,49 @@ class CliDispatchTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, self.kit.err.getvalue())
 
+    def test_build_portable_notarized_dispatches_options(self) -> None:
+        out_dir = self.kit.home / "portable-out"
+        with mock.patch("amt_bundle.run_build", return_value=0) as mocked:
+            rc = menubar.main(
+                [
+                    "--mode",
+                    "build",
+                    "--out-dir",
+                    str(out_dir),
+                    "--portable-formula",
+                    "apple-music-toolbox",
+                    "--secure-timestamp",
+                    "--notarize-profile",
+                    "release-profile",
+                ],
+                host=self.kit.host,
+            )
+        self.assertEqual(rc, 0)
+        mocked.assert_called_once()
+        self.assertEqual(
+            mocked.call_args.kwargs["portable_formula"], "apple-music-toolbox"
+        )
+        self.assertTrue(mocked.call_args.kwargs["secure_timestamp"])
+        self.assertEqual(mocked.call_args.kwargs["notarize_profile"], "release-profile")
+
+    def test_signing_config_is_for_build_only(self) -> None:
+        argv = ["--mode", "version", "--signing-config", "release.toml"]
+        self.assertEqual(menubar.main(argv, host=self.kit.host), 2)
+
+    @unittest.skipIf(
+        sys.platform == "win32", "building a macOS .app bundle needs POSIX"
+    )
+    def test_signing_config_names_the_identity_the_build_signs_with(self) -> None:
+        self.kit.write_identity()
+        release = self.kit.home / "release-signing.toml"
+        release.write_bytes(b'identity = "Example Release Identity"\n')
+        out = str(self.kit.home / "release-out")
+        argv = ["--mode", "build", "--out-dir", out, "--signing-config", str(release)]
+        rc = menubar.main(argv, host=self.kit.host)
+        self.assertEqual(rc, 0, self.kit.err.getvalue())
+        (sign,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        self.assertIn("Example Release Identity", sign)
+
     def test_install_and_uninstall(self) -> None:
         self.kit.write_identity()
         rc = menubar.main(
@@ -112,6 +197,8 @@ class CliDispatchTest(unittest.TestCase):
                     "jobs": [
                         {"id": "scrobbler", "installed": True, "verdict": "healthy"}
                     ],
+                    # Problems that list each file make a file far past 64 KiB.
+                    "padding": "x" * 200_000,
                 }
             ),
             encoding="utf-8",
@@ -119,7 +206,7 @@ class CliDispatchTest(unittest.TestCase):
         )
         rc = menubar.main(["--mode", "status"], host=self.kit.host)
         self.assertEqual(rc, 0)
-        self.assertIn("state", self.kit.out.getvalue())
+        self.assertIn("1 installed job(s)", self.kit.out.getvalue())
 
         self.kit.out.seek(0)
         self.kit.out.truncate(0)
@@ -176,6 +263,7 @@ class CliDispatchTest(unittest.TestCase):
             0,
         )
 
+    @unittest.skipIf(sys.platform == "win32", "a refresh takes a POSIX lock")
     def test_refresh_writes_state_dir(self) -> None:
         target = self.kit.home / "refresh-out"
         rc = menubar.main(
@@ -275,6 +363,136 @@ class CliDispatchTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertIsInstance(Path(self.kit.host.script), Path)
+
+    def test_interactive_modes_pairing_and_dispatch(self) -> None:
+        bad_invocations = [
+            ["--mode", "refused-retry"],
+            ["--mode", "refused-retry", "--entry", "a.json", "--all"],
+            ["--mode", "status", "--entry", "a.json"],
+            ["--mode", "status", "--all"],
+            ["--mode", "config-get"],
+            ["--mode", "status", "--target", "backup_check"],
+            ["--mode", "config-set", "--target", "backup_check"],
+            ["--mode", "status", "--config-json", "{}"],
+            ["--mode", "run-workflow"],
+            ["--mode", "status", "--workflow", "phone_audit"],
+            ["--mode", "status", "--workflow-args", "{}"],
+        ]
+        for argv in bad_invocations:
+            rc = menubar.main(argv, host=self.kit.host)
+            self.assertEqual(rc, 2, argv)
+
+        # refused-list & refused-retry
+        self.assertEqual(
+            menubar.main(["--mode", "refused-list"], host=self.kit.host), 0
+        )
+        for argv, rc, expected in (
+            (["--mode", "refused-retry", "--all"], 0, None),
+            (["--mode", "refused-retry", "--entry", "../bad.json"], 2, "../bad.json"),
+            (["--mode", "refused-retry", "--entry", "missing.json"], 1, "missing.json"),
+        ):
+            with mock.patch.object(
+                amt_cli.amt_set_aside, "retry", return_value=rc
+            ) as r:
+                self.assertEqual(menubar.main(argv, host=self.kit.host), rc)
+                self.assertEqual(r.call_args.kwargs["entry"], expected)
+
+        # config-get & config-set
+        rc_get = menubar.main(
+            ["--mode", "config-get", "--target", "curation_export"], host=self.kit.host
+        )
+        self.assertEqual(rc_get, 0)
+        rc_set_bad_json = menubar.main(
+            [
+                "--mode",
+                "config-set",
+                "--target",
+                "curation_export",
+                "--config-json",
+                "{bad",
+            ],
+            host=self.kit.host,
+        )
+        self.assertEqual(rc_set_bad_json, 2)
+        rc_set_non_dict = menubar.main(
+            [
+                "--mode",
+                "config-set",
+                "--target",
+                "curation_export",
+                "--config-json",
+                "[]",
+            ],
+            host=self.kit.host,
+        )
+        self.assertEqual(rc_set_non_dict, 2)
+        valid_dir = self.kit.home / "curation-out"
+        valid_dir.mkdir()
+        valid_cfg = json.dumps(
+            {
+                "output_dir": str(valid_dir),
+                "keep": 30,
+                "max_age_days": 7,
+                "hour": 7,
+                "minute": 0,
+            }
+        )
+        rc_set = menubar.main(
+            [
+                "--mode",
+                "config-set",
+                "--target",
+                "curation_export",
+                "--config-json",
+                valid_cfg,
+            ],
+            host=self.kit.host,
+        )
+        self.assertEqual(rc_set, 0)
+
+        # run-workflow & doctor
+        with mock.patch.object(
+            amt_cli.amt_workflows,
+            "run_workflow",
+            return_value={"workflow": "phone_audit", "ok": True, "exit_code": 0},
+        ):
+            rc_wf = menubar.main(
+                [
+                    "--mode",
+                    "run-workflow",
+                    "--workflow",
+                    "phone_audit",
+                    "--workflow-args",
+                    "{}",
+                ],
+                host=self.kit.host,
+            )
+        self.assertEqual(rc_wf, 0)
+        with mock.patch.object(
+            amt_cli.amt_workflows,
+            "run_workflow",
+            return_value={"workflow": "phone_audit", "ok": False, "exit_code": 1},
+        ):
+            rc_wf_fail = menubar.main(
+                ["--mode", "run-workflow", "--workflow", "phone_audit"],
+                host=self.kit.host,
+            )
+        self.assertEqual(rc_wf_fail, 1)
+
+        with mock.patch.object(
+            amt_cli.amt_workflows,
+            "run_doctor",
+            return_value={"ok": True, "checks": []},
+        ):
+            rc_doc = menubar.main(["--mode", "doctor"], host=self.kit.host)
+        self.assertEqual(rc_doc, 0)
+        with mock.patch.object(
+            amt_cli.amt_workflows,
+            "run_doctor",
+            return_value={"ok": False, "checks": []},
+        ):
+            rc_doc_fail = menubar.main(["--mode", "doctor"], host=self.kit.host)
+        self.assertEqual(rc_doc_fail, 1)
 
 
 if __name__ == "__main__":

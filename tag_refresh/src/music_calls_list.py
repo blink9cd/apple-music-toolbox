@@ -81,7 +81,7 @@ on run argv
                         try
                             set trackFile to location of track (lowIndex + k - 1) of library playlist 1
                         on error errorText number errorNumber
-                            if errorNumber is -1712 then error errorText number errorNumber
+                            if errorNumber is in {{-1712, -1743, -1744, -600, -609}} then error errorText number errorNumber
                         end try
                     end if
                     set end of trackFiles to trackFile

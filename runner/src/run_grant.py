@@ -25,10 +25,12 @@ from __future__ import annotations
 
 import json
 import plistlib
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+import atomic_write
 import grant_probe
 import launchd_agent
 from app_bundle import bundle_executable
@@ -95,13 +97,32 @@ def read_result(path: Path) -> GrantResult | None:
     nested too deeply for json to parse: never an exception.
     """
     try:
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_RESULT_BYTES + 1)
+        raw = atomic_write.read_bytes_nofollow(
+            path, max_bytes=MAX_RESULT_BYTES + 1
+        ).data
         if len(raw) > MAX_RESULT_BYTES:
             return GrantResult(grant_probe.ERROR, "the result file is too large")
         document = json.loads(raw.decode("utf-8"))
     except FileNotFoundError:
         return None
+    except atomic_write.ReadRefused as error:
+        try:
+            info = path.lstat()
+        except OSError:
+            info = None
+        if (
+            info is not None
+            and not atomic_write.is_link_like(
+                info.st_mode, getattr(info, "st_file_attributes", 0)
+            )
+            and stat.S_ISREG(info.st_mode)
+            and info.st_size > MAX_RESULT_BYTES
+        ):
+            return GrantResult(grant_probe.ERROR, "the result file is too large")
+        return GrantResult(
+            grant_probe.ERROR,
+            f"the result file cannot be read ({type(error).__name__})",
+        )
     except (OSError, ValueError, RecursionError) as error:
         # ValueError covers text that is not UTF-8 and text that is not JSON;
         # RecursionError, nesting deeper than json's recursion limit.

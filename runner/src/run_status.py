@@ -11,15 +11,17 @@ recorded requirement is ever shown, since both name the signing certificate.
 `status` prints a verdict line and its reasons, and exits 2 when the app is not
 installed, 1 when the bundle cannot be trusted (its signer was never recorded or the
 record cannot be read, its signature fails, another identity signed it, codesign cannot
-run, or its allowlist is unreadable) or an earlier copy remains in the data folder, and
-0 otherwise, listing what the app may start.
+run, or its allowlist is unreadable) or an earlier copy remains in the data folder, 75
+when only codesign running out of time stopped it judging, and 0 otherwise, listing what
+the app may start.
 
 `locate` is what a scheduled job's installer asks before it writes the app into its own
 agent: given the interpreter and the script the job will pass, it prints the installed
 executable's absolute path on one line. Every reason it cannot is `Refused` (exit 2):
 not installed, a signer record missing or unreadable, a signature that does not verify,
 another identity's signature, or a path that is not in the installed bundle's
-allowlist.
+allowlist. A codesign that ran out of time is `CheckTimedOut` (exit 75) instead: it says
+nothing about the bundle.
 
 Entry point assumptions: imported by the runner's modules, with `src/`, signed_app's
 ``src/`` and the shared libraries on `sys.path`.
@@ -27,13 +29,17 @@ Entry point assumptions: imported by the runner's modules, with `src/`, signed_a
 
 from __future__ import annotations
 
+import json
 import plistlib
+import re
 import subprocess
 from pathlib import Path
 from typing import Final
 from xml.parsers.expat import ExpatError
 
 import app_location
+import atomic_write
+import launchd_agent
 import run_allowlist
 import run_signer
 from app_bundle import (
@@ -56,32 +62,48 @@ SIGNATURE_FAILED: Final = "the runner's own signature does not verify"
 _INFO_PLIST: Final = Path("Contents") / "Info.plist"
 
 
+class CheckTimedOut(Exception):
+    """codesign ran out of time, so the installed bundle's signature was not judged."""
+
+
 class _Untrusted(Exception):
     """The installed bundle cannot be trusted; its message says why, with no secret."""
 
 
-def _verify_exit(host: Host, paths: RunPaths) -> int:
+def _verify_exit(
+    host: Host, paths: RunPaths, timeout: float = CODESIGN_TIMEOUT_S
+) -> int:
     """The exit code of codesign's strict check of the installed bundle's recorded signer.
 
     Refused when the signer record is missing, unreadable or malformed, before codesign
     runs, and when codesign cannot run at all, so no two cases ever read as one.
+    CheckTimedOut when it was still running after `timeout` seconds.
     """
     requirement = run_signer.recorded_signer(host, paths)
     try:
         done = host.run(
             verify_argv(paths.app_bundle, requirement),
             cwd=paths.data_dir,
-            timeout=CODESIGN_TIMEOUT_S,
+            timeout=timeout,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        raise CheckTimedOut("codesign did not answer in time") from None
+    except OSError as error:
         raise Refused(f"codesign could not run ({type(error).__name__})") from None
     return done.returncode
+
+
+#: Maximum bytes accepted for the installed bundle's Info.plist (1 MiB).
+_MAX_INFO_PLIST_BYTES: Final = 1024 * 1024
 
 
 def installed_allowlist(bundle: Path) -> run_allowlist.Allowlist:
     """The allowlist in `bundle`'s Info.plist; Refused when missing or malformed."""
     try:
-        info = plistlib.loads((bundle / _INFO_PLIST).read_bytes())
+        raw = atomic_write.read_bytes_nofollow(
+            bundle / _INFO_PLIST, max_bytes=_MAX_INFO_PLIST_BYTES
+        ).data
+        info = plistlib.loads(raw)
     except (OSError, ValueError, ExpatError):
         # A file that is absent, is not a property list, or is damaged XML.
         raise Refused(run_allowlist.UNREADABLE) from None
@@ -105,19 +127,93 @@ def _trusted_allowlist(host: Host, paths: RunPaths) -> run_allowlist.Allowlist:
         raise _Untrusted(str(error)) from None
 
 
-def status(host: Host, layout: RunLayout) -> int:
-    """Print the installed app's verdict; 2 not installed, 1 attention, 0 otherwise."""
+#: Exit code when only codesign timed out.
+_TIMEOUT_EXIT: Final = launchd_agent.EXIT_TIMED_OUT
+#: Pattern matching CLI install guidance rewritten in JSON output for GUI callers.
+_INSTALL_CMD_RE: Final = re.compile(r"\brun (?:\S+ )?install(?: again)?$")
+#: Replacement guidance for JSON status output so the tray never sends users to a CLI.
+_INSTALL_PLAIN: Final = "reinstall the Runner from the Toolbox app"
+_RETIRE_CMD_RE: Final = re.compile(r"\brun (?:\S+ )?install(?: again)? to retire it$")
+_RETIRE_PLAIN: Final = "use Retire Legacy in the Toolbox app"
+
+
+def _plain_runner_reason(text: str) -> str:
+    """Rewrite CLI install prompts into plain GUI wording for JSON status output."""
+    rewritten = _RETIRE_CMD_RE.sub(_RETIRE_PLAIN, text)
+    return _INSTALL_CMD_RE.sub(_INSTALL_PLAIN, rewritten)
+
+
+def _emit_status(
+    host: Host,
+    *,
+    output_format: str,
+    verdict: str,
+    code: int,
+    installed: bool,
+    app_path: Path,
+    summary: str,
+    reasons: list[dict[str, object]],
+    unchecked: list[str],
+    allowlist: run_allowlist.Allowlist | None = None,
+    text_lines: list[str],
+) -> int:
+    """Print status as text lines or one format-1 JSON object and return `code`."""
+    if output_format == "json":
+        payload: dict[str, object] = {
+            "format": 1,
+            "tool": "runner",
+            "exit_code": code,
+            "verdict": verdict,
+            "installed": installed,
+            "summary": summary,
+            "app_path": str(app_path),
+            "reasons": reasons,
+            "unchecked": unchecked,
+        }
+        if allowlist is not None:
+            payload["interpreter"] = allowlist["python"]
+            payload["scripts"] = list(allowlist["scripts"])
+        print(json.dumps(payload), file=host.out)
+    else:
+        print("\n".join(text_lines), file=host.out)
+    return code
+
+
+def status(host: Host, layout: RunLayout, *, output_format: str = "text") -> int:
+    """Print the installed app's verdict; 2 not installed, 1 attention, 75 late, or 0."""
     paths = layout.paths(host.home)
     name = layout.display_name
     if not paths.app_bundle.exists():
-        print(f"{name}: NOT INSTALLED (exit {EXIT_NOT_INSTALLED})", file=host.out)
-        return EXIT_NOT_INSTALLED
+        msg = "Runner is not installed; install it from the Toolbox app"
+        return _emit_status(
+            host,
+            output_format=output_format,
+            verdict="not_installed",
+            code=EXIT_NOT_INSTALLED,
+            installed=False,
+            app_path=paths.app_bundle,
+            summary=msg,
+            reasons=[
+                {"kind": "cannot judge", "text": msg, "cause": "runner: not installed"}
+            ],
+            unchecked=[],
+            text_lines=[f"{name}: NOT INSTALLED (exit {EXIT_NOT_INSTALLED})"],
+        )
     reasons: list[str] = []
+    late: list[str] = []
     allowlist: run_allowlist.Allowlist | None = None
     try:
         allowlist = _trusted_allowlist(host, paths)
     except _Untrusted as error:
         reasons.append(str(error))
+    except CheckTimedOut as error:
+        late.append(str(error))
+        # Read only to refuse: a list no job could start by is wrong whoever signed it,
+        # so a slow codesign must not hide it. Nothing in it is trusted or shown.
+        try:
+            installed_allowlist(paths.app_bundle)
+        except Refused as refusal:
+            reasons.append(str(refusal))
     if paths.legacy_bundle != paths.app_bundle:
         legacy = app_location.legacy_reason(
             paths.legacy_bundle,
@@ -129,10 +225,52 @@ def status(host: Host, layout: RunLayout) -> int:
         if legacy is not None:
             reasons.append(legacy)
     if reasons:
-        print(f"{name}: NEEDS ATTENTION (exit {EXIT_ATTENTION})", file=host.out)
-        for reason in reasons:
-            print(f"- {reason}", file=host.out)
-        return EXIT_ATTENTION
+        json_reasons: list[dict[str, object]] = [
+            {
+                "kind": "needs attention",
+                "text": _plain_runner_reason(item),
+                "cause": f"runner: {item}",
+            }
+            for item in reasons
+        ]
+        json_reasons.extend(
+            {"kind": "cannot judge", "text": item, "timed_out": True} for item in late
+        )
+        summary = str(json_reasons[0]["text"])
+        return _emit_status(
+            host,
+            output_format=output_format,
+            verdict="attention",
+            code=EXIT_ATTENTION,
+            installed=True,
+            app_path=paths.app_bundle,
+            summary=summary,
+            reasons=json_reasons,
+            unchecked=["runner"] if late else [],
+            text_lines=[
+                f"{name}: NEEDS ATTENTION (exit {EXIT_ATTENTION})",
+                *[f"- {item}" for item in (*reasons, *late)],
+            ],
+        )
+    if late:
+        return _emit_status(
+            host,
+            output_format=output_format,
+            verdict="timed_out",
+            code=_TIMEOUT_EXIT,
+            installed=True,
+            app_path=paths.app_bundle,
+            summary=late[0],
+            reasons=[
+                {"kind": "cannot judge", "text": item, "timed_out": True}
+                for item in late
+            ],
+            unchecked=["runner"],
+            text_lines=[
+                f"{name}: TIMED OUT (exit {_TIMEOUT_EXIT})",
+                *[f"- {item}" for item in late],
+            ],
+        )
     assert allowlist is not None
     lines = [
         f"{name}: HEALTHY (exit {EXIT_HEALTHY})",
@@ -141,23 +279,49 @@ def status(host: Host, layout: RunLayout) -> int:
         f"- interpreter: {allowlist['python']}",
         *[f"- script: {script}" for script in allowlist["scripts"]],
     ]
-    print("\n".join(lines), file=host.out)
-    return EXIT_HEALTHY
+    return _emit_status(
+        host,
+        output_format=output_format,
+        verdict="healthy",
+        code=EXIT_HEALTHY,
+        installed=True,
+        app_path=paths.app_bundle,
+        summary="Runner signed and ready",
+        reasons=[],
+        unchecked=[],
+        allowlist=allowlist,
+        text_lines=lines,
+    )
 
 
-def locate(host: Host, layout: RunLayout, *, python: str, script: str) -> int:
+def locate(
+    host: Host,
+    layout: RunLayout,
+    *,
+    python: str,
+    script: str,
+    codesign_timeout: float = CODESIGN_TIMEOUT_S,
+) -> int:
     """Print the installed executable's path for a job running `script` under `python`.
 
     Refused when the app is not installed, its signer record cannot be used, its
     signature does not verify or is another identity's, or either path is not in the
-    installed bundle's allowlist.
+    installed bundle's allowlist. CheckTimedOut when codesign outlived
+    `codesign_timeout`, which a caller sets below its own bound on the whole command, and
+    the allowlist, still checked then, holds nothing against the two paths.
     """
     paths = layout.paths(host.home)
     if not paths.app_bundle.exists():
         raise Refused(
             f"{layout.display_name} is not installed; run {host.script.name} install"
         )
-    code = _verify_exit(host, paths)
+    try:
+        code = _verify_exit(host, paths, codesign_timeout)
+    except CheckTimedOut:
+        # An unverified list may refuse, never approve.
+        allowlist = installed_allowlist(paths.app_bundle)
+        run_allowlist.check(allowlist, python=python, script=script)
+        raise
     if code == REQUIREMENT_UNMET_EXIT:
         raise Refused(run_signer.NOT_INSTALLED_SIGNER)
     if code != 0:

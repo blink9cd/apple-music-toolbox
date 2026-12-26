@@ -46,6 +46,27 @@ class WardenMarkTest(unittest.TestCase):
         self.assertIn('<circle cx="14.2" cy="13.4" r="1.35" fill="currentColor"/>', svg)
         self.assertIn('mask="url(#warden-mark-fuzzwarden)"', svg)
 
+    def test_markwarden_mark_has_shield_cracks_and_lima_flag(self) -> None:
+        svg = kit.warden_mark("markwarden")
+        root = ET.fromstring(svg)
+        self.assertEqual(root.tag, "svg")
+        self.assertIn(_SHIELD, svg)
+        self.assertIn(_TOP_CRACK, svg)
+        self.assertIn(_BOTTOM_CRACK, svg)
+        self.assertIn(
+            '<rect x="7.4" y="6.9" width="9.2" height="8.2" rx="0.8" fill="black"/>',
+            svg,
+        )
+        self.assertIn(
+            '<rect x="12.0" y="7.6" width="3.9" height="3.4" fill="currentColor"/>',
+            svg,
+        )
+        self.assertIn(
+            '<rect x="8.1" y="11.0" width="3.9" height="3.4" fill="currentColor"/>',
+            svg,
+        )
+        self.assertIn('mask="url(#warden-mark-markwarden)"', svg)
+
     def test_sourcewarden_mark_has_shield_cracks_and_brackets(self) -> None:
         svg = kit.warden_mark("sourcewarden")
         root = ET.fromstring(svg)
@@ -71,8 +92,10 @@ class WardenMarkTest(unittest.TestCase):
         self.assertIn('mask="url(#warden-mark-proofwarden)"', svg)
 
     def test_unknown_tool_raises_value_error(self) -> None:
-        with self.assertRaises(ValueError):
-            kit.warden_mark("unknown")  # type: ignore[arg-type]
+        bad_values: tuple[object, ...] = ("unknown", [], {})
+        for bad in bad_values:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                kit.warden_mark(bad)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":  # pragma: no cover - direct execution entry point

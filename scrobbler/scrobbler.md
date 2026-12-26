@@ -177,6 +177,7 @@ beside the target, written, flushed, renamed over the target, then the folder fl
 | `<data>/queue/<listened_at>-<play id>-<piece>.json` | One compact `single` record per file, keys sorted. `listened_at` is 10 digits and the piece 3, so names sort in time order and a folder import replays in that order |
 | `<data>/refused/<same name>.json` | A record the store refused for good, moved here from the queue; or one larger than the queue's read cap, written here instead of the queue, since it could never be read back to send |
 | `<data>/refused/<stem>.why.json` | Beside it, the store's findings when its answer was a JSON object, else the fixed `{"findings":["store answer unreadable"]}`, so no arbitrary text from an answer lands in a file someone may print; for a record over the read cap, the fixed `{"findings":["record larger than the store's per-listen limit"]}`. Always written before the record, so a failed move leaves the record queued to be refused again |
+| `<data>/refused_set_aside/` | Refused records, with their findings, that `set-aside` moved out of the count; made when first needed. A name already taken there gets a number |
 | `<data>/state/status.json` | The heartbeat below |
 | `<data>/state/open_play.json` | The play still being listened to, for a restart |
 | `<data>/state/scrobbler.lock` | The single-instance lock |
@@ -283,10 +284,9 @@ relay running while the app runs, or stop the agent with `scrobbler.py uninstall
 either is down.
 
 This is an accepted assumption, not an oversight: the scrobbler, like the store and the relay,
-assumes no hostile second account on the Mac (the store's `store.md`, *No hostile second
-account*). On a Mac where that does not hold, the fix is a change to listensmith's contract
-and all three programs (for example, a socket file in a folder only the user can open), not to
-the scrobbler alone.
+assumes no hostile second account on the Mac. On a Mac where that does not hold, the fix is a
+change to listensmith's contract and all three programs (for example, a socket file in a
+folder only the user can open), not to the scrobbler alone.
 
 ### The config
 
@@ -457,7 +457,10 @@ exit 1, never a traceback.
 | `build --out DIR [--sign]` | builds and assembles the bundle in `DIR`; with `--sign`, signs and verifies it | 0 built, 1 failed, 2 refused |
 | `install` | builds, signs and verifies the app, swaps it into `~/Applications`, loads its LaunchAgent, and waits for the app to report its start | 0 started, 1 failed or never started, 2 refused |
 | `uninstall` | unloads the LaunchAgent and removes its plist; keeps the app, the queue, the state and the config | 0, 1 when launchd will not settle, 2 refused |
-| `status [--session-check \| --json]` | the health report below | 0 healthy, 1 needs attention, 2 cannot judge or not installed |
+| `status [--session-check \| --json]` | the health report below | 0 healthy, 1 needs attention, 2 cannot judge or not installed, 75 only ran out of time |
+| `set-aside --entry NAME \| --all` | moves one refused record, or every one, out of the refused folder (*Refused plays*) | 0, 1 when a record could not be moved, 2 for a name that is no record's, 75 when another move did not end |
+| `put-back --entry NAME \| --all` | moves records set aside back into the refused folder | the same |
+| `retry --entry NAME \| --all` | moves one refused record, or every regular one, back into `<data>/queue/` without overwriting queued files and removes its findings sidecar | the same |
 
 | Option | Command | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -465,6 +468,7 @@ exit 1, never a traceback.
 | `--sign` | `build` | no | off | sign the bundle with the configured identity, then verify it strictly |
 | `--session-check` | `status` | no | off | one line per problem, nothing when healthy or not installed, always exit 0 |
 | `--json` | `status` | no | off | the health report as one JSON object, for a program; the same exit codes; not with `--session-check` |
+| `--entry NAME`, `--all` | `set-aside`, `put-back`, `retry` | one of the two | none | the one record to move, by its file name, or every record |
 
 ### build
 
@@ -595,13 +599,19 @@ app failing `codesign --verify --strict`; an earlier copy of the app remaining i
 data folder (`<data>/Listensmith Scrobbler.app`); `status.json` missing, unreadable, a
 symbolic link or anything else not a regular file, over 64 KiB, not JSON (Infinity and
 NaN included), of another format, or
-holding a time that is not finite; a heartbeat older than 90 s; Automation denied; an
+holding a time that is not finite; a heartbeat older than 90 s; Automation denied; a
 request to Music that has waited longer than 10 s for an answer (a prompt or a stuck Music), with how long, unless the
 heartbeat reason is given, since a stopped app's pending time is stale; any play the store refused; a
 last send error a retry cannot cure (`token refused`, `token unreadable: ...`,
 `config refused: ...`, `queue unreadable`, `queue unwritable`); and a queued play older than an hour, with the last send error.
 Text the app wrote is shown cut to 120 characters, with any character that does not print
 replaced by `?`, so it can neither forge a line nor reach the terminal as a control.
+
+A launchctl or codesign call that runs out of time (a minute each) says nothing about the
+scrobbler: the agent or the app reads "was not checked", which cannot be judged. When that is
+the only thing wrong, status exits 75, in the text and JSON forms alike; any other reason
+decides the exit code and the summary without it.
+
 The output is the verdict line, one `- <kind>: <text>` line per reason, then a table:
 
 ```text
@@ -622,23 +632,75 @@ Listensmith Scrobbler: HEALTHY (exit 0)
 `Listensmith Scrobbler: <kind> -- <text>; details: scrobbler.py status`, with the home
 folder written as `$HOME`, nothing when healthy or not installed, and always exit 0; a
 layout file it cannot trust is one `session check failed` line, naming no path. Every
-launchctl and codesign call it makes is clamped to one 20 s budget.
+launchctl and codesign call it makes is clamped to one 20 s budget, and the launchctl call to
+launchd_agent's `SESSION_CALL_TIMEOUT_S` as well, so a hung one leaves time for codesign.
 
 `--json` is the Listensmith Monitor's form: the same report as exactly one JSON object
-on one line, exiting with the text form's code, in the shape every listensmith role's
-`status --json` prints (*The JSON form* in the store's `store.md`):
+on one line, exiting with the text form's code, in the shared `status --json` shape shown
+below. Its launchctl and codesign
+calls share one 45 s budget (`scrob_status.JSON_BUDGET_S`), under the Monitor's own limit. The
+launchctl call takes at most 10 s of it (`scrob_budget.BUDGETED_CALL_TIMEOUT_S`), so codesign
+always keeps 35 s, and a broken signature is found even beside a hung launchctl:
 
 ```json
 {"format": 1, "tool": "scrobbler", "exit_code": 1, "verdict": "needs attention",
- "summary": "<the first reason's text>", "rows": [["agent", "loaded"]],
- "reasons": [{"kind": "needs attention", "text": "<the first reason's text>"}]}
+ "summary": "<the deciding reason's text>", "rows": [["agent", "loaded"]],
+ "reasons": [{"kind": "needs attention", "text": "<the first reason's text>",
+              "cause": "send: token refused"}],
+ "unchecked": ["automation", "send"]}
 ```
 
 `verdict` is the verdict line in lower case (`healthy`, `needs attention`,
-or `cannot judge`, not installed included); `summary` is the first reason's text, or
-`healthy` when there is none; `rows` and `reasons` are the text form's, in order.
+or `cannot judge`, not installed included); `summary` is the text of the first reason that
+decided the exit code, or `healthy` when there is none; `rows` and `reasons` are the text
+form's, in order, and a late reason also carries `"timed_out": true`. A reason about the
+agent, the app, or what the app reports carries `"cause"`: its topic, then what names that
+failure, the same while it lasts and another for the next one. The one about refused plays also
+carries `"causes"`: when each play in the refused folder and the set-aside one was refused, the
+newest 500, so retrying one is no news and a new refusal is. The Apple Music Toolbox tray
+acknowledges by them.
+
+`unchecked` lists the topics nothing was learned about, so a problem under one of them that is
+missing is not known to be over (`src/scrob_topics.py`). The app forgets a refused token and a
+denied permission when it restarts, and a network drop replaces the first with `store
+unreachable`. So `send` stays unchecked until a send succeeds with no error after it, and
+`automation` until the app reads Music while it plays, which only a grant allows. A
+`status.json` that cannot be read leaves every topic it reports unchecked, and a launchctl or
+codesign that gave no answer leaves `agent` or `app` so. The Listensmith Monitor goes by
+`"partial": true`, which the reason for that unreadable `status.json` carries, so a refusal
+acknowledged there is not taken as over either.
+
+The apps that read this never send anyone to a terminal, so an earlier copy of the app, whose
+reason in the text form can say to run install again, is worded here as using Retire Legacy in
+the Toolbox app.
+
 `src/scrob_status_json.py` builds it. `--json` with `--session-check` is refused
 (exit 2), since one is for a program and one for a person.
+
+### Refused plays
+
+A record the store refused is never sent again and is counted until someone acts, so
+`status` needs attention for as long as one is there. `set-aside` ends that without losing
+it: the record and its findings move, by one rename each, to `<data>/refused_set_aside/`,
+which nothing counts, and `put-back` moves them back. Nothing is deleted or overwritten. Both
+print one JSON object: `moved`, `failed` (each with its `filename` and `error`), and
+`set_aside_count`. `retry` moves one or all regular refused records back into `<data>/queue/`
+under the same `O_NOFOLLOW` folder lock without overwriting any queued file (numbering collisions
+and refusing symlink entries), removes each moved record's `.why.json` sidecar, and prints
+`{"retried": [...], "failed": [...]}`. A name that starts with a dash is given as `--entry=-name.json`; one
+holding a path separator is refused.
+
+A move stopped between a record and its findings leaves both safe in different folders, and
+the next move, either way, brings the findings to their record.
+
+`status` counts the refused folder itself, not the app's number, which is up to a heartbeat
+old. The newest refusal in both folders names the problem, so setting a play aside never
+reads as a new refusal.
+
+The app keeps running meanwhile. Its instance lock is held for as long as it runs, so it
+cannot be waited for, and it is not needed: the app only renames whole records into the
+folder and lists it. Two moves take turns through a lock on the folders. The app counts the
+folder again at its next heartbeat, so its own `refused_count` follows within 30 s.
 
 ### Help
 
@@ -654,6 +716,9 @@ positional arguments:
     install    build, sign, and install the app and its LaunchAgent
     uninstall  unload the LaunchAgent; keep the app, queue, state and config
     status     report the scrobbler's health
+    set-aside  move refused plays out of the count; delete none
+    put-back   move plays set aside back among the refused
+    retry      move refused plays back into the queue to try again
 
 options:
   -h, --help   show this help message and exit

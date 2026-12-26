@@ -43,14 +43,20 @@ def _nearest_library(name: str, start: Path) -> Path | None:
     return None
 
 
-sys.path += [
-    str(folder)
-    for name in _LIBRARIES
-    for folder in [_nearest_library(name, Path(__file__).resolve())]
-    if folder is not None
-]
+def _prepend_path(folder: Path, search_path: list[str] | None = None) -> None:
+    """Insert *folder* at index 0 of *search_path* (default ``sys.path``) when absent."""
+    target = sys.path if search_path is None else search_path
+    entry = str(folder)
+    if entry not in target:
+        target.insert(0, entry)
+
+
+for _name in _LIBRARIES:
+    _folder = _nearest_library(_name, Path(__file__).resolve())
+    if _folder is not None:  # pragma: no branch - atomic_write always exists beside kit
+        _prepend_path(_folder)
 # The private modules live in src/, re-exported below.
-sys.path.append(str(Path(__file__).resolve().parent / "src"))
+_prepend_path(Path(__file__).resolve().parent / "src")
 
 # Re-exported: callers import these from this module, never from its private src/.
 from spk_mark import WardenTool as WardenTool  # noqa: E402 - import follows the sys.path bootstrap above

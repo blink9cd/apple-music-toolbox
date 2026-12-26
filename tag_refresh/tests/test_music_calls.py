@@ -126,16 +126,20 @@ class ScriptTextTest(unittest.TestCase):
         )
         self.assertEqual(lines[header + 2], "end try")
 
-    def test_the_lookup_swallows_no_error_at_all(self) -> None:
-        # A catch-all `try` around each row turned Music's -1728 on the old
-        # `POSIX path of (location of ...)` form into "not in Music" for every track.
-        # The one expected absence, a track with no file, is an explicit `if`.
+    def test_the_lookup_swallows_only_not_found_and_reraises_everything_else(
+        self,
+    ) -> None:
+        # Bulk `{id, persistent ID, location} of (every file track ...)` answers -1728
+        # when no track matches `whose album is`. Only -1728 is caught; -1712 timeouts
+        # and every other error are re-raised so they never read as "not in Music".
         lines = stripped_lines(music_calls.LOOKUP_SCRIPT)
-        for keyword in ("try", "on error", "end try"):
-            with self.subTest(keyword=keyword):
-                self.assertFalse(
-                    [line for line in lines if line.startswith(keyword)], lines
-                )
+        self.assertEqual(lines.count("try"), 1)
+        header = lines.index("on error errorText number errorNumber")
+        self.assertEqual(
+            lines[header + 1],
+            "if errorNumber is not -1728 then error errorText number errorNumber",
+        )
+        self.assertEqual(lines[header + 2], "end try")
 
 
 class IsRunningTest(unittest.TestCase):
@@ -148,8 +152,8 @@ class IsRunningTest(unittest.TestCase):
             run.calls,
             [
                 (
-                    ["osascript", "-e", music_calls.IS_RUNNING_SCRIPT],
-                    music_calls.CALL_TIMEOUT_SECONDS,
+                    ["/usr/bin/osascript", "-e", music_calls.IS_RUNNING_SCRIPT],
+                    music_calls.READY_PROBE_CLIENT_TIMEOUT_SECONDS,
                 )
             ],
         )
@@ -181,7 +185,10 @@ class IsRunningTest(unittest.TestCase):
     def test_a_client_kill_is_a_timeout(self) -> None:
         with self.assertRaises(music_calls.CallTimedOut) as caught:
             music_calls.is_running(run=FakeRunner(killed()))
-        self.assertIn("35", caught.exception.reason)
+        self.assertIn(
+            f"{music_calls.READY_PROBE_CLIENT_TIMEOUT_SECONDS:g}",
+            caught.exception.reason,
+        )
 
     def test_a_missing_osascript_is_a_failed_call(self) -> None:
         run = FakeRunner(FileNotFoundError(2, "No such file", "osascript"))
@@ -209,7 +216,7 @@ class CountTracksTest(unittest.TestCase):
             run.calls,
             [
                 (
-                    ["osascript", "-e", music_calls.COUNT_SCRIPT],
+                    ["/usr/bin/osascript", "-e", music_calls.COUNT_SCRIPT],
                     music_calls.CALL_TIMEOUT_SECONDS,
                 )
             ],
@@ -287,11 +294,61 @@ class CallTest(unittest.TestCase):
         reply = music_calls.call("return 1", ("-a", "b"), fake)
         self.assertEqual(reply, "invented reply\n")
         self.assertEqual(
-            fake.calls[0][0], ["osascript", "-e", "return 1", "--", "-a", "b"]
+            fake.calls[0][0], ["/usr/bin/osascript", "-e", "return 1", "--", "-a", "b"]
         )
 
     def test_no_private_call_primitive_is_left_to_import(self) -> None:
         self.assertFalse(hasattr(music_calls, "_call"))
+
+    def test_nul_byte_in_args_raises_call_failed(self) -> None:
+        fake = FakeRunner(completed("ok\n"))
+        with self.assertRaises(music_calls.CallFailed) as caught:
+            music_calls.call("return 1", ("bad\x00arg",), fake)
+        self.assertIn("NUL", caught.exception.reason)
+        self.assertEqual(fake.calls, [])
+
+    def test_nul_byte_in_script_raises_call_failed(self) -> None:
+        fake = FakeRunner(completed("ok\n"))
+        with self.assertRaises(music_calls.CallFailed):
+            music_calls.call("return \x00", (), fake)
+        self.assertEqual(fake.calls, [])
+
+
+class IsResponsiveTest(unittest.TestCase):
+    """The readiness probe guards against launching Music and bounds its timeout."""
+
+    @staticmethod
+    def _sequence(
+        *outcomes: subprocess.CompletedProcess[str] | BaseException,
+    ) -> tuple[music_calls.Runner, list[tuple[list[str], float]]]:
+        calls: list[tuple[list[str], float]] = []
+        queue = list(outcomes)
+
+        def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            calls.append((list(argv), timeout))
+            item = queue.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        return _run, calls
+
+    def test_not_running_returns_false_without_sending_tell_probe(self) -> None:
+        run, calls = self._sequence(completed("false\n"))
+        self.assertFalse(music_calls.is_responsive(run=run))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][2], music_calls.IS_RUNNING_SCRIPT)
+
+    def test_running_uses_shorter_probe_timeout_and_checks_stdout(self) -> None:
+        run, calls = self._sequence(completed("true\n"), completed("stopped\n"))
+        self.assertTrue(music_calls.is_responsive(run=run))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0][2], music_calls.READY_PROBE_SCRIPT)
+        self.assertLess(calls[1][1], music_calls.CALL_TIMEOUT_SECONDS)
+
+    def test_empty_probe_stdout_returns_false(self) -> None:
+        run, _calls = self._sequence(completed("true\n"), completed("   \n"))
+        self.assertFalse(music_calls.is_responsive(run=run))
 
 
 class RefreshRangeTest(unittest.TestCase):
@@ -305,7 +362,7 @@ class RefreshRangeTest(unittest.TestCase):
             [
                 (
                     [
-                        "osascript",
+                        "/usr/bin/osascript",
                         "-e",
                         music_calls.REFRESH_RANGE_SCRIPT,
                         "--",

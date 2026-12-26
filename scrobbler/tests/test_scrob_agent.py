@@ -44,6 +44,7 @@ _FIRST_LOG = (
     "swap",
     "lsregister -f Listensmith Scrobbler.app",
     "bootout",
+    "enable",
     "bootstrap",
 )
 

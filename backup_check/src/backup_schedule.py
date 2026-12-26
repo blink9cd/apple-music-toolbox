@@ -1,4 +1,4 @@
-"""Schedule config and status persistence, runner lookup, LaunchAgent wiring, and status.
+"""Schedule config and status persistence, runner lookup, and LaunchAgent wiring.
 
 Every host operation goes through an injected runner or ``launchd_agent.Launchctl`` so
 tests exercise all branches without invoking real ``launchctl`` or ``runner.py``.
@@ -9,22 +9,27 @@ directory and read back without following symbolic links.
 from __future__ import annotations
 
 import json
-import os
-import stat
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
 #: Shared libraries at fixed sibling folders directly under the project root.
-_LIBRARIES: Final = ("atomic_write", "launchd_agent", "os_schedule_gen")
+_LIBRARIES: Final = (
+    "atomic_write",
+    "launchd_agent",
+    "os_schedule_gen",
+    "status_report",
+)
 
 sys.path += [str(Path(__file__).resolve().parents[2] / name) for name in _LIBRARIES]
 
 import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_private_dir  # noqa: E402 - beside this module, in src/
+import backup_problems  # noqa: E402 - beside this module, in src/
 import launchd_agent  # noqa: E402 - import follows the sys.path bootstrap above
 import os_schedule_gen  # noqa: E402 - import follows the sys.path bootstrap above
 
@@ -40,8 +45,10 @@ DEFAULT_MINUTE: Final[int] = 30
 DEFAULT_MAX_BACKUP_AGE_DAYS: Final[int] = 7
 #: Default maximum age in days before ``--mode status`` flags ``status.json`` as stale.
 DEFAULT_MAX_STATUS_AGE_DAYS: Final[int] = 2
-#: Timeout in seconds for one ``runner.py locate`` subprocess invocation.
-LOCATE_TIMEOUT_SECONDS: Final[float] = 15.0
+#: Seconds for one ``runner.py locate``, and for the codesign check inside it: the rest
+#: is its allowlist check's, which a slow codesign must not starve.
+LOCATE_TIMEOUT_SECONDS: Final[float] = 60.0
+CODESIGN_SECONDS: Final[str] = "50"
 #: Maximum character length of a single-line status summary.
 STATUS_LINE_LIMIT: Final[int] = 199
 
@@ -83,23 +90,24 @@ class ScheduleConfig:
 
 @dataclass(frozen=True)
 class RecordedStatus:
-    """Persisted verdict written by ``--mode check --record-status``."""
+    """Persisted verdict written by ``--mode check --record-status``.
+
+    ``problems`` and ``unchecked`` are empty in a file an older check wrote.
+    """
 
     checked_at: str
     exit_code: int
     line: str
-
-
-@dataclass(frozen=True)
-class StatusResult:
-    """Exit code and single-line summary returned by :func:`evaluate_status`."""
-
-    exit_code: int
-    line: str
+    problems: tuple[backup_problems.Problem, ...] = ()
+    unchecked: tuple[str, ...] = ()
 
 
 class ScheduleError(Exception):
     """Raised when configuration, status, runner lookup, or LaunchAgent setup fails."""
+
+
+class RunnerTimeout(ScheduleError):
+    """The runner lookup ran out of time, so it says nothing about the runner."""
 
 
 def default_config_path() -> Path:
@@ -123,27 +131,26 @@ def _require_int(
     return value
 
 
-def _sanitize_single_line(text: str) -> str:
+def single_line(text: str) -> str:
     """Collapse control characters and newlines into single spaces and trim length."""
     cleaned = " ".join(
         "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " " for ch in text).split()
     )
-    if len(cleaned) > STATUS_LINE_LIMIT:
-        return cleaned[: STATUS_LINE_LIMIT - 3].rstrip() + "..."
-    return cleaned
+    short = cleaned[: STATUS_LINE_LIMIT - 3].rstrip() + "..."
+    return short if len(cleaned) > STATUS_LINE_LIMIT else cleaned
 
 
 def _require_line(value: object) -> str:
     """Validate *value* as a non-empty string and return its sanitized single line."""
     if not isinstance(value, str):
         raise ScheduleError("line must be a string")
-    cleaned = _sanitize_single_line(value)
+    cleaned = single_line(value)
     if not cleaned:
         raise ScheduleError("line must be a non-empty string")
     return cleaned
 
 
-def _parse_timestamp(value: object) -> datetime:
+def parse_timestamp(value: object) -> datetime:
     """Parse *value* as a timezone-aware ISO-8601 timestamp normalized to UTC."""
     if not isinstance(value, str) or not value.strip():
         raise ScheduleError("checked_at must be a non-empty ISO-8601 string")
@@ -169,17 +176,8 @@ def _validate_watched_path(raw: str) -> None:
 
 
 def _ensure_private_dir(folder: Path) -> None:
-    """Create *folder* if needed and tighten its mode to 0700 without following links."""
-    folder.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
-    names = ("O_NOFOLLOW", "O_DIRECTORY", "O_CLOEXEC")
-    flags = os.O_RDONLY | sum(getattr(os, n, 0) for n in names)
-    fd = os.open(folder, flags)
-    try:
-        mode = stat.S_IMODE(os.fstat(fd).st_mode)
-        if sys.platform != "win32" and mode & ~CONFIG_DIR_MODE:
-            os.fchmod(fd, CONFIG_DIR_MODE)
-    finally:
-        os.close(fd)
+    """Create *folder* and missing parents at 0700 without following links."""
+    backup_private_dir.ensure_private_dir(folder, mode=CONFIG_DIR_MODE)
 
 
 def _validate_config(config: ScheduleConfig) -> None:
@@ -223,7 +221,7 @@ def _read_json_object(path: Path, *, label: str) -> dict[str, object]:
         ) from error
     try:
         parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise ScheduleError(f"{label} file is not valid JSON: {error}") from error
     if not isinstance(parsed, dict):
         raise ScheduleError(f"{label} file must contain a JSON object")
@@ -270,13 +268,15 @@ def load_config(path: Path) -> ScheduleConfig:
 
 def save_status(path: Path, status: RecordedStatus) -> None:
     """Persist *status* atomically at *path* with mode 0600 inside a 0700 directory."""
-    _parse_timestamp(status.checked_at)
+    parse_timestamp(status.checked_at)
     exit_code = _require_int(status.exit_code, name="exit_code", minimum=0, maximum=2)
     cleaned_line = _require_line(status.line)
     payload = {
         "checked_at": status.checked_at,
         "exit_code": exit_code,
         "line": cleaned_line,
+        "problems": backup_problems.entries(status.problems),
+        "unchecked": list(status.unchecked),
     }
     _write_private_json(path, payload, label="status")
 
@@ -285,7 +285,7 @@ def load_status(path: Path) -> RecordedStatus:
     """Read and validate a :class:`RecordedStatus` from *path* without following links."""
     parsed = _read_json_object(path, label="status")
     raw_checked = parsed.get("checked_at")
-    _parse_timestamp(raw_checked)
+    parse_timestamp(raw_checked)
     assert isinstance(raw_checked, str)
     exit_code = _require_int(
         parsed.get("exit_code"), name="exit_code", minimum=0, maximum=2
@@ -294,7 +294,15 @@ def load_status(path: Path) -> RecordedStatus:
         checked_at=raw_checked,
         exit_code=exit_code,
         line=_require_line(parsed.get("line")),
+        problems=backup_problems.read(parsed.get("problems")),
+        unchecked=_known_topics(parsed.get("unchecked")),
     )
+
+
+def _known_topics(raw: object) -> tuple[str, ...]:
+    """The topics of a check that the list *raw* names; none when it is not a list."""
+    named = raw if isinstance(raw, list) else []
+    return tuple(topic for topic in backup_problems.RUN_TOPICS if topic in named)
 
 
 def locate_runner(
@@ -302,34 +310,36 @@ def locate_runner(
 ) -> Path:
     """Ask ``runner.py locate`` for the installed runner executable and verify it exists."""
     argv = [
-        str(python_exe), str(runner_script), "locate",
-        "--python", str(python_exe), "--script", str(script_path),
-    ]  # fmt: skip
+        str(python_exe),
+        str(runner_script),
+        "locate",
+        "--python",
+        str(python_exe),
+        "--script",
+        str(script_path),
+        "--codesign-timeout",
+        CODESIGN_SECONDS,
+    ]
     try:
         completed = run(argv, LOCATE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as error:
-        raise ScheduleError("runner locate timed out") from error
+        raise RunnerTimeout("runner locate timed out") from error
     except OSError as error:
         raise ScheduleError(
             f"cannot run runner locate: {error.strerror or error}"
         ) from error
+    if completed.returncode == launchd_agent.EXIT_TIMED_OUT:
+        raise RunnerTimeout("runner locate timed out")
     if completed.returncode != 0:
         err_lines = [
             line.strip()
             for line in (completed.stderr or completed.stdout).splitlines()
             if line.strip()
         ]
-        detail = (
-            _sanitize_single_line(
-                err_lines[-1].removeprefix(_RUNNER_ERROR_PREFIX).strip()
-            )
-            if err_lines
-            else ""
-        )
-        suffix = f": {detail}" if detail else ""
-        raise ScheduleError(
-            f"runner locate failed (exit {completed.returncode}){suffix}"
-        )
+        last = err_lines[-1] if err_lines else ""
+        detail = single_line(last.removeprefix(_RUNNER_ERROR_PREFIX))
+        failed = f"runner locate failed (exit {completed.returncode})"
+        raise ScheduleError(f"{failed}: {detail}" if detail else failed)
     out_lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
     if len(out_lines) != 1:
         raise ScheduleError(
@@ -352,9 +362,16 @@ def _render_plist(
     """Build the LaunchAgent plist bytes for the daily backup check."""
     schedule = os_schedule_gen.DailySchedule(hour=config.hour, minute=config.minute)
     args = (
-        "--python", str(python_exe), "--script", str(script_path),
-        "--", "--mode", "check", "--use-config", "--record-status",
-    )  # fmt: skip
+        "--python",
+        str(python_exe),
+        "--script",
+        str(script_path),
+        "--",
+        "--mode",
+        "check",
+        "--use-config",
+        "--record-status",
+    )
     return os_schedule_gen.build_launchd_plist(
         schedule,
         str(runner_exe),
@@ -433,45 +450,3 @@ def uninstall_schedule(
                 raise ScheduleError(
                     f"cannot remove state file: {error.strerror or error}"
                 ) from error
-
-
-def evaluate_status(
-    *,
-    config_path: Path,
-    status_path: Path,
-    now: datetime,
-    check_runner: Callable[[], str | None],
-) -> StatusResult:
-    """Evaluate schedule health and return a single-line :class:`StatusResult`.
-
-    Exit codes: ``0`` healthy, ``1`` needs attention, ``2``
-    configuration, missing status, stale status, or cannot-judge error.
-    """
-    try:
-        config = load_config(config_path)
-    except ScheduleError as error:
-        return StatusResult(2, _sanitize_single_line(f"config error: {error}"))
-    runner_problem = check_runner()
-    if runner_problem is not None:
-        return StatusResult(
-            1, _sanitize_single_line(f"runner check failed: {runner_problem}")
-        )
-    try:
-        recorded = load_status(status_path)
-    except ScheduleError as error:
-        return StatusResult(2, _sanitize_single_line(f"status unavailable: {error}"))
-    checked_utc = _parse_timestamp(recorded.checked_at)
-    now_utc = (
-        now.replace(tzinfo=timezone.utc)
-        if now.tzinfo is None
-        else now.astimezone(timezone.utc)
-    )
-    age = now_utc - checked_utc
-    if age > timedelta(days=config.max_status_age_days):
-        return StatusResult(
-            2,
-            _sanitize_single_line(
-                f"last check is {age.days}d old (max {config.max_status_age_days}d)"
-            ),
-        )
-    return StatusResult(recorded.exit_code, _sanitize_single_line(recorded.line))

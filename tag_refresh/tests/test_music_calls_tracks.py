@@ -55,7 +55,7 @@ class LookupByAlbumsTest(unittest.TestCase):
             [
                 (
                     [
-                        "osascript",
+                        "/usr/bin/osascript",
                         "-e",
                         music_calls.LOOKUP_SCRIPT,
                         "--",
@@ -81,7 +81,11 @@ class LookupByAlbumsTest(unittest.TestCase):
         script = music_calls.LOOKUP_SCRIPT
         self.assertIn("whose album is", script)
         self.assertIn("every file track of library playlist 1", script)
-        for field in ("id of", "persistent ID of", "POSIX path of"):
+        for field in (
+            "{id, persistent ID, location} of",
+            "if errorNumber is not -1728 then error errorText number errorNumber",
+            "POSIX path of",
+        ):
             with self.subTest(field=field):
                 self.assertIn(field, script)
         self.assertIn("linefeed", script)
@@ -96,7 +100,7 @@ class LookupByAlbumsTest(unittest.TestCase):
         script = music_calls.LOOKUP_SCRIPT
         self.assertIsNone(re.search(r"POSIX path of \(*\s*location of", script))
         lines = stripped_lines(script)
-        read = lines.index("set trackFile to location of albumTrack")
+        read = lines.index("set trackFile to item i of trackLocs")
         emit = lines[read + 1]
         self.assertTrue(
             emit.startswith("if trackFile is not missing value then set output to "),
@@ -118,10 +122,10 @@ class LookupByAlbumsTest(unittest.TestCase):
     def test_the_album_filter_compares_against_a_local(self) -> None:
         lines = stripped_lines(music_calls.LOOKUP_SCRIPT)
         bind = lines.index("set albumText to contents of albumName")
-        self.assertEqual(
-            lines[bind + 1],
-            "set albumTracks to (every file track of library playlist 1"
-            " whose album is albumText)",
+        self.assertIn(
+            "set {trackIds, trackPids, trackLocs} to {id, persistent ID, location}"
+            " of (every file track of library playlist 1 whose album is albumText)",
+            lines[bind + 1 :],
         )
 
     def test_no_names_make_no_call(self) -> None:
@@ -158,7 +162,7 @@ class RefreshIdsTest(unittest.TestCase):
             [
                 (
                     [
-                        "osascript",
+                        "/usr/bin/osascript",
                         "-e",
                         music_calls.REFRESH_IDS_SCRIPT,
                         "--",

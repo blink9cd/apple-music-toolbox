@@ -27,7 +27,7 @@ private func record(at seconds: Double, _ state: LsState = .playing) -> NowPlayi
 private func positions(_ calls: [FakeTransport.Call]) throws -> [Double?] {
   try calls.map {
     try RecordCoding.decode(NowPlayingRecord.self, from: $0.body).payload[0].trackMetadata
-      .additionalInfo.lsPositionSeconds
+      .additionalInfo?.lsPositionSeconds
   }
 }
 
@@ -49,24 +49,26 @@ private func positions(_ calls: [FakeTransport.Call]) throws -> [Double?] {
 }
 
 @Suite(.serialized) struct NetworkNowPlayingSinkTests {
-  @MainActor @Test func aRecordIsPostedToTheRelayWithTheTokenAndJSON() async throws {
-    let answer = Data(#"{"status":"ok"}"#.utf8)
-    let server = try LoopbackServer(reply: .bytes(httpAnswer(status: 200, body: answer)))
-    defer { server.stop() }
-    let sink = makeSink(
-      LoopbackTransport(timeout: NetworkNowPlayingSink.timeout),
-      config: { ScrobblerConfig(relayPort: server.port) })
-    let sent = record(at: 12.5)
-    await publishAndSettle(sink, sent)
-    let request = try #require(String(bytes: server.request, encoding: .utf8))
-    #expect(request.hasPrefix("POST /1/submit-listens HTTP/1.1\r\n"))
-    let lowered = request.lowercased()
-    #expect(lowered.contains("\r\nauthorization: token \(testToken)\r\n"))
-    #expect(lowered.contains("\r\ncontent-type: application/json\r\n"))
-    let body = try #require(String(bytes: try RecordCoding.encode(sent), encoding: .utf8))
-    #expect(request.hasSuffix("\r\n\r\n" + body))
-    #expect(sink.sending == nil)
-  }
+  #if os(macOS)
+    @MainActor @Test func aRecordIsPostedToTheRelayWithTheTokenAndJSON() async throws {
+      let answer = Data(#"{"status":"ok"}"#.utf8)
+      let server = try LoopbackServer(reply: .bytes(httpAnswer(status: 200, body: answer)))
+      defer { server.stop() }
+      let sink = makeSink(
+        LoopbackTransport(timeout: NetworkNowPlayingSink.timeout),
+        config: { ScrobblerConfig(relayPort: server.port) })
+      let sent = record(at: 12.5)
+      await publishAndSettle(sink, sent)
+      let request = try #require(String(bytes: server.request, encoding: .utf8))
+      #expect(request.hasPrefix("POST /1/submit-listens HTTP/1.1\r\n"))
+      let lowered = request.lowercased()
+      #expect(lowered.contains("\r\nauthorization: token \(testToken)\r\n"))
+      #expect(lowered.contains("\r\ncontent-type: application/json\r\n"))
+      let body = try #require(String(bytes: try RecordCoding.encode(sent), encoding: .utf8))
+      #expect(request.hasSuffix("\r\n\r\n" + body))
+      #expect(sink.sending == nil)
+    }
+  #endif
 
   @MainActor @Test func theTimeoutIsTwoSeconds() {
     #expect(NetworkNowPlayingSink.timeout == 2)

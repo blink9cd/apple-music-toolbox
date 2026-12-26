@@ -56,6 +56,7 @@ from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstra
 )
 import app_host  # noqa: E402 - on sys.path once runner is imported
 import run_allowlist  # noqa: E402 - on sys.path once runner is imported
+import run_install  # noqa: E402 - on sys.path once runner is imported
 import run_layout  # noqa: E402 - on sys.path once runner is imported
 
 __all__ = [
@@ -214,7 +215,8 @@ def make_kit(test: unittest.TestCase) -> Kit:
     """A host on a temporary home, removed when `test` ends, with fresh fakes.
 
     The checkout is a repository's main checkout by default (one fake repository whose
-    git folder and common folder are the same), and holds every allowlisted script.
+    git folder and common folder are the same), and holds every allowlisted script
+    and the entitlements the app is signed with.
     """
     layout = run_layout.load_layout()
     base = make_host_kit(test, script=_entry_script(), product=layout.executable)
@@ -222,6 +224,11 @@ def make_kit(test: unittest.TestCase) -> Kit:
         script = base.checkout / entry
         script.parent.mkdir(parents=True, exist_ok=True)
         script.write_bytes(b"")
+    # Signing refuses an entitlements file that is missing, so the checkout holds the
+    # committed one beside the entry script.
+    (base.host.script.parent / run_install.ENTITLEMENTS_FILENAME).write_bytes(
+        (TOOL_ROOT / run_install.ENTITLEMENTS_FILENAME).read_bytes()
+    )
     shared = {
         field.name: getattr(base, field.name) for field in dataclasses.fields(base)
     }

@@ -1,3 +1,4 @@
+import Darwin
 import MenubarKitViews
 import Testing
 
@@ -19,4 +20,18 @@ import Testing
 /// A repeating timer's share of its period is a tenth.
 @Test func theShareIsATenth() {
   #expect(RunLoopClock.toleranceShare == 0.1)
+}
+
+/// The clock counts time awake only: it reads the same clock as `CLOCK_UPTIME_RAW`, which
+/// stops while the Mac sleeps, and not `CLOCK_MONOTONIC_RAW`, which goes on. So a night
+/// asleep ages no answer a tray holds.
+@MainActor
+@Test func theClockIsTheOneThatStopsInSleep() {
+  let nanosecondsPerSecond = 1e9
+  let before = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / nanosecondsPerSecond
+  let now = RunLoopClock().now
+  let after = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / nanosecondsPerSecond
+  // Two readings bracket it, with a millisecond's room for rounding.
+  #expect(now >= before - 0.001)
+  #expect(now <= after + 0.001)
 }

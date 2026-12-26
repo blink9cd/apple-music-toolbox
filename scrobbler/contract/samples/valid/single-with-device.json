@@ -1,0 +1,26 @@
+{
+  "listen_type": "single",
+  "payload": [
+    {
+      "listened_at": 1793000000,
+      "track_metadata": {
+        "artist_name": "The Paper Lanterns",
+        "track_name": "Harbor Lights at Noon",
+        "release_name": "Saltwater Almanac",
+        "additional_info": {
+          "submission_client": "scrobbler",
+          "submission_client_version": "0.1.0",
+          "media_player": "Music",
+          "duration_ms": 214000,
+          "duration_played": 201,
+          "ls_source": "local_file",
+          "ls_media_type": "music",
+          "ls_file_path": "/Volumes/Library/Music/The Paper Lanterns/Saltwater Almanac/03 Harbor Lights at Noon.mp3",
+          "ls_play_id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+          "ls_device": "Studio Desktop",
+          "ls_device_type": "desktop"
+        }
+      }
+    }
+  ]
+}

@@ -31,6 +31,17 @@ def _completed(returncode: int, stdout: str) -> subprocess.CompletedProcess[str]
     )
 
 
+def _answering(returncode: int, stdout: str) -> recently_added.Runner:
+    """A fake `run` answering the running probe true, then every query identically."""
+
+    def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
+        return _completed(returncode, stdout)
+
+    return run
+
+
 class NewestAlbumsFromMusicTest(unittest.TestCase):
     """The never-raises contract: every failure mode below returns `[]`.
 
@@ -40,11 +51,9 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
     """
 
     def test_a_single_valid_line_resolves_to_its_album(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
-            )
-
+        run = _answering(
+            0, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(
             refs,
@@ -68,24 +77,18 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         rows = "\n".join(
             f"2001-03-01T10:{n:02d}:00\tThe Band\tOne Album" for n in range(12)
         )
-
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(0, rows)
-
-        refs = newest_albums_from_music(3, run=run)
+        refs = newest_albums_from_music(3, run=_answering(0, rows))
         self.assertEqual(len(refs), 1)
         self.assertEqual(refs[0].album, "One Album")
 
     def test_an_album_takes_its_newest_track_as_its_added_date(self) -> None:
         # An album whose tracks were added on different days must report the later
         # date: the point of grouping before ranking, not merely deduplicating.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-01T10:00:00\tThe Band\tOne Album\n"
-                "2001-03-03T10:00:00\tThe Band\tOne Album",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-01T10:00:00\tThe Band\tOne Album\n"
+            "2001-03-03T10:00:00\tThe Band\tOne Album",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].added, dt.date(2001, 3, 3))
 
@@ -95,23 +98,19 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # The mirror of the test above: proves the false arm of the per-album
         # "is this row newer than what we already kept" comparison is also
         # reachable and correct, not merely "whichever row is seen last wins".
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-03T10:00:00\tThe Band\tOne Album\n"
-                "2001-03-01T10:00:00\tThe Band\tOne Album",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-03T10:00:00\tThe Band\tOne Album\n"
+            "2001-03-01T10:00:00\tThe Band\tOne Album",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].added, dt.date(2001, 3, 3))
 
     def test_albums_come_back_newest_first(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-01T10:00:00\tA\tOlder\n2001-03-05T10:00:00\tB\tNewer",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-01T10:00:00\tA\tOlder\n2001-03-05T10:00:00\tB\tNewer",
+        )
         refs = newest_albums_from_music(2, run=run)
         self.assertEqual([r.album for r in refs], ["Newer", "Older"])
 
@@ -121,43 +120,35 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # rank keyed on the reference passes it. Here they disagree: the newest
         # album's artist sorts first alphabetically, so only a date-keyed rank
         # puts it first.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-01T10:00:00\tThe Stand-In Trio\tFiller Songs\n"
-                "2001-03-05T10:00:00\tThe Ample Ensemble\tDemo Tape\n",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-01T10:00:00\tThe Stand-In Trio\tFiller Songs\n"
+            "2001-03-05T10:00:00\tThe Ample Ensemble\tDemo Tape\n",
+        )
         refs = newest_albums_from_music(2, run=run)
         self.assertEqual([r.album for r in refs], ["Demo Tape", "Filler Songs"])
 
     def test_asking_for_more_than_the_result_holds_returns_what_exists(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
-            )
-
+        run = _answering(
+            0, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
+        )
         refs = newest_albums_from_music(5, run=run)
         self.assertEqual(len(refs), 1)
 
     def test_a_line_with_the_wrong_field_count_is_skipped_not_fatal(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "not-a-valid-line-at-all\n2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n",
-            )
-
+        run = _answering(
+            0,
+            "not-a-valid-line-at-all\n2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].artist, "The Invented Quartet")
 
     def test_a_line_whose_date_will_not_parse_is_skipped_not_fatal(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "not-a-real-date\tSome Artist\tSome Album\n"
-                "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n",
-            )
-
+        run = _answering(
+            0,
+            "not-a-real-date\tSome Artist\tSome Album\n"
+            "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].artist, "The Invented Quartet")
 
@@ -167,13 +158,11 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # row would group and rank as a genuine album, AlbumRef(artist="",
         # album="Untitled Compilation"), so --source auto would never fall back to
         # the folder scan, and the record would carry a blank artist.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-15T10:00:00\t\tUntitled Compilation\n"
-                "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-15T10:00:00\t\tUntitled Compilation\n"
+            "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(
             refs,
@@ -188,13 +177,11 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
 
     def test_an_empty_album_is_skipped_not_grouped_as_a_real_album(self) -> None:
         # The mirror case: a single with an empty album.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-15T10:00:00\tSome Artist\t\n"
-                "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-15T10:00:00\tSome Artist\t\n"
+            "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].album, "Demo Tape")
 
@@ -203,13 +190,11 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # working as designed when nothing complete is available: --source auto
         # then falls back to the folder scan rather than writing a record with a
         # blank field.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-15T10:00:00\t\tUntitled Compilation\n"
-                "2001-02-14T09:00:00\tSome Artist\t\n",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-15T10:00:00\t\tUntitled Compilation\n"
+            "2001-02-14T09:00:00\tSome Artist\t\n",
+        )
         self.assertEqual(newest_albums_from_music(1, run=run), [])
 
     def test_a_quote_in_the_album_name_parses_correctly(self) -> None:
@@ -219,9 +204,7 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # parse side is equally unaffected: a quote is not one of the two delimiters
         # (tab, linefeed), so it must pass through byte-for-byte rather than being
         # stripped or mis-split.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(0, '2001-03-15T10:00:00\tSome Artist\tThe "Best" Album\n')
-
+        run = _answering(0, '2001-03-15T10:00:00\tSome Artist\tThe "Best" Album\n')
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].album, 'The "Best" Album')
 
@@ -232,37 +215,27 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # (it no longer has exactly 3 fields), never a mis-split record, falling
         # through to the next complete, valid candidate exactly like the empty-field
         # and bad-date cases above, not a crash and not a corrupted field boundary.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                0,
-                "2001-03-15T10:00:00\tSome\tArtist\tWith An Embedded Tab\n"
-                "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
-            )
-
+        run = _answering(
+            0,
+            "2001-03-15T10:00:00\tSome\tArtist\tWith An Embedded Tab\n"
+            "2001-02-14T09:00:00\tThe Ample Ensemble\tDemo Tape\n",
+        )
         refs = newest_albums_from_music(1, run=run)
         self.assertEqual(refs[0].artist, "The Ample Ensemble")
 
     def test_empty_output_yields_no_albums(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(0, "")
-
-        self.assertEqual(newest_albums_from_music(1, run=run), [])
+        self.assertEqual(newest_albums_from_music(1, run=_answering(0, "")), [])
 
     def test_output_with_only_malformed_lines_yields_no_albums(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(0, "garbage\nmore garbage\n")
-
+        run = _answering(0, "garbage\nmore garbage\n")
         self.assertEqual(newest_albums_from_music(1, run=run), [])
 
     def test_a_nonzero_exit_yields_no_albums_regardless_of_stdout(self) -> None:
-        # Covers Music.app not running, not scriptable, or automation permission
-        # denied: osascript reports all three as a non-zero exit with a message
-        # on stderr, which this function never inspects: only the exit code gates.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            return _completed(
-                1, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
-            )
-
+        # Covers Music.app not scriptable or automation permission denied on the
+        # query after the running probe succeeds: only the exit code gates.
+        run = _answering(
+            1, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
+        )
         self.assertEqual(newest_albums_from_music(1, run=run), [])
 
     def test_the_runner_raising_oserror_yields_no_albums(self) -> None:
@@ -274,8 +247,10 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         self.assertEqual(newest_albums_from_music(1, run=run), [])
 
     def test_the_runner_timing_out_yields_no_albums(self) -> None:
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-            raise subprocess.TimeoutExpired(cmd=["osascript"], timeout=_timeout)
+        def run(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
+            raise subprocess.TimeoutExpired(cmd=["osascript"], timeout=timeout)
 
         self.assertEqual(newest_albums_from_music(1, run=run), [])
 
@@ -283,7 +258,9 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
         # `subprocess.Popen` raises ValueError, not OSError, for an argv element
         # holding a NUL: the one exception the seam raises that is neither an
         # OSError nor a SubprocessError, and the one that escaped this contract.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
             raise ValueError("embedded null byte")
 
         self.assertEqual(newest_albums_from_music(1, run=run), [])
@@ -291,22 +268,66 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
     def test_the_timeout_is_passed_through_to_the_runner(self) -> None:
         seen: list[float] = []
 
-        def run(_args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        def run(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
             seen.append(timeout)
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
             return _completed(0, "")
 
         newest_albums_from_music(1, run=run, timeout=2.5)
-        self.assertEqual(seen, [2.5])
+        self.assertEqual(seen, [2.5, 2.5])
 
     def test_the_command_invokes_osascript(self) -> None:
         seen: list[list[str]] = []
 
         def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
             seen.append(args)
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
             return _completed(0, "")
 
         newest_albums_from_music(1, run=run)
-        self.assertEqual(seen[0][0], "osascript")
+        self.assertEqual([cmd[0] for cmd in seen], ["/usr/bin/osascript"] * 2)
+
+    def test_closed_music_never_invokes_tell_script(self) -> None:
+        probe_argv = ["/usr/bin/osascript", "-e", 'application "Music" is running']
+        for label, rc, out in (
+            ("false", 0, "false\n"),
+            ("empty", 0, ""),
+            ("nonzero", 1, "true\n"),
+        ):
+            with self.subTest(outcome=label):
+                seen: list[list[str]] = []
+
+                def run(
+                    args: list[str], _timeout: float, rc: int = rc, out: str = out
+                ) -> subprocess.CompletedProcess[str]:
+                    seen.append(list(args))
+                    return _completed(rc, out)
+
+                self.assertEqual(newest_albums_from_music(1, run=run), [])
+                self.assertEqual(seen, [probe_argv])
+                self.assertNotIn("tell", seen[0][-1])
+
+    def test_running_music_runs_tell_free_probe_before_query(self) -> None:
+        seen: list[list[str]] = []
+
+        def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            seen.append(list(args))
+            if args[-1] == 'application "Music" is running':
+                return _completed(0, "true\n")
+            return _completed(
+                0, "2001-03-15T10:00:00\tThe Invented Quartet\tPlaceholder Album\n"
+            )
+
+        refs = newest_albums_from_music(1, run=run)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(
+            seen[0], ["/usr/bin/osascript", "-e", 'application "Music" is running']
+        )
+        self.assertEqual(seen[1][0], "/usr/bin/osascript")
+        self.assertIn('tell application "Music"', seen[1][2])
 
     def test_the_script_coerces_the_date_to_isot_not_a_locale_string(self) -> None:
         # Nothing else here pins the `«class isot»` coercion, so a regression to plain
@@ -318,10 +339,12 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
 
         def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
             seen.append(args)
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
             return _completed(0, "")
 
         newest_albums_from_music(1, run=run)
-        self.assertIn("«class isot»", seen[0][2])
+        self.assertIn("«class isot»", seen[1][2])
 
     def test_real_run_is_the_default_runner(self) -> None:
         # Pins the injection contract (mirrors cover_art.artwork_url's `fetch`

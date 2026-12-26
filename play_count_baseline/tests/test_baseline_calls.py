@@ -113,7 +113,8 @@ class ListPlayCountsTest(unittest.TestCase):
         fake = fx.FakeMusic(tracks=[fx.INVENTED_TRACK])
         baseline_calls.list_play_counts(1, 1, run=fake)
         self.assertEqual(
-            fake.calls[-1][:3], ["osascript", "-e", baseline_calls.PLAY_COUNTS_SCRIPT]
+            fake.calls[-1][:3],
+            ["/usr/bin/osascript", "-e", baseline_calls.PLAY_COUNTS_SCRIPT],
         )
 
     def test_returns_the_reply_unparsed(self) -> None:
@@ -174,7 +175,7 @@ class PlayCountsScriptTest(unittest.TestCase):
 
     def test_a_timeout_on_one_location_is_re_raised(self) -> None:
         self.assertIn(
-            "if errorNumber is -1712 then error errorText number errorNumber",
+            "if errorNumber is in {-1712, -1743, -1744, -600, -609} then error errorText number errorNumber",
             baseline_calls.PLAY_COUNTS_SCRIPT,
         )
 

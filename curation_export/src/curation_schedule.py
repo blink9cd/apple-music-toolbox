@@ -1,4 +1,4 @@
-"""Schedule config persistence, runner lookup, LaunchAgent wiring, and status checks.
+"""Schedule config persistence, runner lookup, and LaunchAgent wiring.
 
 Every host operation goes through an injected runner or `launchd_agent.Launchctl` so
 tests exercise all branches without invoking real ``launchctl`` or ``runner.py``.
@@ -8,6 +8,7 @@ read back without following symbolic links.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -15,14 +16,18 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Final
 
 #: Sibling ``tag_refresh/src/`` folder holding the shared git-tree guard.
 _SEAM_DIR: Final = Path(__file__).resolve().parents[2] / "tag_refresh" / "src"
 #: Shared libraries at fixed sibling folders directly under the project root.
-_LIBRARIES: Final = ("atomic_write", "launchd_agent", "os_schedule_gen")
+_LIBRARIES: Final = (
+    "atomic_write",
+    "launchd_agent",
+    "os_schedule_gen",
+    "status_report",
+)
 
 sys.path += [
     str(_SEAM_DIR),
@@ -30,7 +35,6 @@ sys.path += [
 ]
 
 import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
-import curation_store  # noqa: E402 - sibling src/ module
 import launchd_agent  # noqa: E402 - import follows the sys.path bootstrap above
 import os_schedule_gen  # noqa: E402 - import follows the sys.path bootstrap above
 import report_file  # noqa: E402 - import follows the sys.path bootstrap above
@@ -48,8 +52,10 @@ DEFAULT_KEEP: Final[int] = 30
 #: Default maximum age in days before ``--mode status`` flags a snapshot as stale.
 DEFAULT_MAX_AGE_DAYS: Final[int] = 7
 
-#: Timeout in seconds for one ``runner.py locate`` subprocess invocation.
-LOCATE_TIMEOUT_SECONDS: Final[float] = 15.0
+#: Seconds for one ``runner.py locate``, and for the codesign check inside it: the rest
+#: is its allowlist check's, which a slow codesign must not starve.
+LOCATE_TIMEOUT_SECONDS: Final[float] = 60.0
+CODESIGN_SECONDS: Final[str] = "50"
 #: Maximum accepted byte size of ``config.json`` when reading with ``O_NOFOLLOW``.
 CONFIG_MAX_BYTES: Final[int] = 64 * 1024
 #: File mode for persisted schedule configuration (private to the running account).
@@ -86,16 +92,12 @@ class ScheduleConfig:
     minute: int = DEFAULT_MINUTE
 
 
-@dataclass(frozen=True)
-class StatusResult:
-    """Exit code and single-line summary returned by :func:`evaluate_status`."""
-
-    exit_code: int
-    line: str
-
-
 class ScheduleError(Exception):
     """Raised when configuration, runner lookup, or LaunchAgent setup fails."""
+
+
+class RunnerTimeout(ScheduleError):
+    """The runner lookup ran out of time, so it says nothing about the runner."""
 
 
 def default_config_path() -> Path:
@@ -136,23 +138,57 @@ def _validate_output_dir(raw: str) -> None:
 
 
 def _ensure_private_dir(folder: Path) -> None:
-    """Create *folder* if needed and tighten its mode to 0700 without following links."""
-    folder.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    fd = os.open(folder, flags)
-    try:
-        if (
-            sys.platform != "win32"
-            and stat.S_IMODE(os.fstat(fd).st_mode) & ~CONFIG_DIR_MODE
-        ):
-            os.fchmod(fd, CONFIG_DIR_MODE)
-    finally:
-        os.close(fd)
+    """Create *folder* and missing parents at 0700 without following links."""
+    if sys.platform == "win32":  # pragma: only-on win32
+        target = Path(os.path.abspath(folder))
+        candidate = target
+        while candidate != candidate.parent:
+            try:
+                info = candidate.lstat()
+            except FileNotFoundError:
+                candidate = candidate.parent
+                continue
+            if atomic_write.is_link_like(
+                info.st_mode, getattr(info, "st_file_attributes", 0)
+            ):
+                raise OSError(errno.ELOOP, "symbolic link refused", str(candidate))
+            candidate = candidate.parent
+        target.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
+        return
+    else:  # pragma: only-on posix
+        target = Path(os.path.abspath(folder))
+        if target == target.parent:  # pragma: no cover - filesystem root
+            return
+        base = target.parent
+        names = [target.name]
+        while not os.path.lexists(base) and base != base.parent:
+            names.insert(0, base.name)
+            base = base.parent
+        parent_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        current = base
+        try:
+            for name in names:
+                current = current / name
+                try:
+                    os.mkdir(name, CONFIG_DIR_MODE, dir_fd=parent_fd)
+                except FileExistsError:
+                    pass
+                child_fd = os.open(
+                    name,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC,
+                    dir_fd=parent_fd,
+                )
+                os.close(parent_fd)
+                parent_fd = child_fd
+                info = os.fstat(parent_fd)
+                if info.st_uid != os.getuid():
+                    raise PermissionError(
+                        errno.EPERM, "directory is owned by another user", str(current)
+                    )
+                if stat.S_IMODE(info.st_mode) & ~CONFIG_DIR_MODE:
+                    os.fchmod(parent_fd, CONFIG_DIR_MODE)
+        finally:
+            os.close(parent_fd)
 
 
 def _validate_config(config: ScheduleConfig) -> None:
@@ -206,7 +242,7 @@ def load_config(path: Path) -> ScheduleConfig:
         ) from error
     try:
         parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise ScheduleError(f"config file is not valid JSON: {error}") from error
     if not isinstance(parsed, dict):
         raise ScheduleError("config file must contain a JSON object")
@@ -225,7 +261,7 @@ def load_config(path: Path) -> ScheduleConfig:
     )
 
 
-def _sanitize_single_line(text: str) -> str:
+def single_line(text: str) -> str:
     """Collapse control characters and newlines into single spaces and trim length."""
     cleaned = " ".join(
         "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " " for ch in text).split()
@@ -251,28 +287,27 @@ def locate_runner(
         str(python_exe),
         "--script",
         str(script_path),
+        "--codesign-timeout",
+        CODESIGN_SECONDS,
     ]
     try:
         completed = run(argv, LOCATE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as error:
-        raise ScheduleError("runner locate timed out") from error
+        raise RunnerTimeout("runner locate timed out") from error
     except OSError as error:
         raise ScheduleError(
             f"cannot run runner locate: {error.strerror or error}"
         ) from error
+    if completed.returncode == launchd_agent.EXIT_TIMED_OUT:
+        raise RunnerTimeout("runner locate timed out")
     if completed.returncode != 0:
         err_lines = [
             line.strip()
             for line in (completed.stderr or completed.stdout).splitlines()
             if line.strip()
         ]
-        detail = (
-            _sanitize_single_line(
-                err_lines[-1].removeprefix(_RUNNER_ERROR_PREFIX).strip()
-            )
-            if err_lines
-            else ""
-        )
+        last = err_lines[-1] if err_lines else ""
+        detail = single_line(last.removeprefix(_RUNNER_ERROR_PREFIX))
         suffix = f": {detail}" if detail else ""
         raise ScheduleError(
             f"runner locate failed (exit {completed.returncode}){suffix}"
@@ -306,10 +341,7 @@ def _render_plist(
         "--",
         "--mode",
         "export",
-        "--output-dir",
-        str(config.output_dir),
-        "--keep",
-        str(config.keep),
+        "--use-config",
         "--if-running",
     )
     return os_schedule_gen.build_launchd_plist(
@@ -374,6 +406,57 @@ def install_schedule(
     return plist_path
 
 
+def resolve_export_target(
+    *,
+    use_config: bool,
+    output: Path | None,
+    output_dir: Path | None,
+    keep: int,
+    config_path: Path,
+) -> tuple[Path | None, Path | None, int]:
+    """Resolve `(single_file, dated_dir, keep)` for export mode, refusing invalid paths."""
+    if use_config:
+        if output is not None or output_dir is not None:
+            raise ScheduleError(
+                "--use-config cannot be combined with --output or --output-dir"
+            )
+        config = load_config(config_path)
+        output_dir = config.output_dir
+        keep = config.keep
+    elif (output is None) == (output_dir is None):
+        raise ScheduleError(
+            "export mode requires --use-config or exactly one of --output or --output-dir"
+        )
+    if output is not None:
+        target = Path(os.path.abspath(output))
+        if os.path.lexists(target):
+            raise ScheduleError(f"--output {target} already exists")
+        reason = report_file.refusal(target)
+        if reason is not None:
+            raise ScheduleError(f"--output: {reason}")
+        return target, None, keep
+    if keep < 0:
+        raise ScheduleError(f"--keep must be non-negative, got {keep}")
+    assert output_dir is not None
+    resolved_dir = Path(os.path.abspath(output_dir))
+    try:
+        info = resolved_dir.lstat()
+    except OSError as error:
+        raise ScheduleError(
+            f"--output-dir {resolved_dir} is not a directory"
+        ) from error
+    if atomic_write.is_link_like(info.st_mode, getattr(info, "st_file_attributes", 0)):
+        raise ScheduleError(f"--output-dir {resolved_dir} must not be a symbolic link")
+    if not stat.S_ISDIR(info.st_mode):
+        raise ScheduleError(f"--output-dir {resolved_dir} is not a directory")
+    tree = report_file.working_tree_of(resolved_dir / ".probe")
+    if tree is not None:
+        raise ScheduleError(
+            f"--output-dir {resolved_dir} is inside git working tree {tree}"
+        )
+    return None, resolved_dir, keep
+
+
 def uninstall_schedule(
     *,
     config_path: Path,
@@ -398,72 +481,3 @@ def uninstall_schedule(
             raise ScheduleError(
                 f"cannot remove config file: {error.strerror or error}"
             ) from error
-
-
-def _read_snapshot_nofollow(path: Path) -> bytes | None:
-    """Read *path* without following symbolic links, returning None on any OSError."""
-    try:
-        return atomic_write.read_bytes_nofollow(
-            path, max_bytes=curation_store.SNAPSHOT_MAX_BYTES
-        ).data
-    except OSError:
-        return None
-
-
-def evaluate_status(
-    *,
-    config_path: Path,
-    today: date,
-    check_runner: Callable[[], str | None],
-) -> StatusResult:
-    """Evaluate schedule health and return a single-line :class:`StatusResult`.
-
-    Exit codes: ``0`` healthy, ``1`` needs attention, ``2``
-    configuration or storage directory error.
-    """
-    try:
-        config = load_config(config_path)
-    except ScheduleError as error:
-        return StatusResult(2, _sanitize_single_line(f"config error: {error}"))
-    try:
-        dir_stat = config.output_dir.lstat()
-    except OSError:
-        return StatusResult(2, "output directory is missing")
-    if stat.S_ISLNK(dir_stat.st_mode):
-        return StatusResult(2, "output directory is a symbolic link")
-    if not stat.S_ISDIR(dir_stat.st_mode):
-        return StatusResult(2, "output directory is missing")
-    runner_problem = check_runner()
-    if runner_problem is not None:
-        return StatusResult(
-            1, _sanitize_single_line(f"runner check failed: {runner_problem}")
-        )
-    try:
-        latest = curation_store.latest_snapshot(config.output_dir)
-    except curation_store.StoreError as error:
-        return StatusResult(2, _sanitize_single_line(f"cannot scan snapshots: {error}"))
-    if latest is None:
-        return StatusResult(1, "no snapshots found")
-    raw = _read_snapshot_nofollow(latest.path)
-    if raw is None:
-        return StatusResult(
-            1,
-            f"latest snapshot {latest.snapshot_date.isoformat()} is unreadable or symlinked",
-        )
-    if not curation_store.validate_snapshot_bytes(raw):
-        return StatusResult(
-            1,
-            f"latest snapshot {latest.snapshot_date.isoformat()} failed validation",
-        )
-    age_days = (today - latest.snapshot_date).days
-    if age_days > config.max_age_days:
-        return StatusResult(
-            1,
-            f"latest snapshot {latest.snapshot_date.isoformat()} is {age_days}d old "
-            f"(max {config.max_age_days}d)",
-        )
-    return StatusResult(
-        0,
-        f"ok: latest snapshot {latest.snapshot_date.isoformat()} "
-        f"({age_days}d old, max {config.max_age_days}d)",
-    )

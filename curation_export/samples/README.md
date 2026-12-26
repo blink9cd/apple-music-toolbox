@@ -5,10 +5,10 @@ Music.app and writes the same snapshot on every machine except for `exported_at`
 macOS (the tool refuses other platforms before reading anything), `bash`, and Python 3.12 or
 later (no third-party packages are needed).
 
-- `fake_bin/osascript` is the fake. Put first on `PATH`, it answers the tool's five read-only
-  scripts (`is running`, track count, track curation batch, playlist listing, and playlist
-  track IDs) from four invented tracks and three invented playlists, and refuses any other
-  script:
+- `fake_bin/osascript` is the fake. Injected through `curation_export.Wiring.run`, it answers the
+  tool's five read-only scripts (`is running`, track count, track curation batch, playlist
+  listing, and playlist track IDs) from four invented tracks and three invented playlists, and
+  refuses any other script:
   - Track 1 (`Opening Signal`): user-rated `80` and favorited;
   - Track 2 (`Quiet Interlude`): computed rating only (ignored), kept because `Road Trip`
     references it;
@@ -27,17 +27,17 @@ drifts from this folder.
 
 ## Run it
 
-Start it from this `samples/` folder. The command puts `$PWD/fake_bin` first on `PATH`, so
-running from anywhere else would resolve the real `osascript`. The guard checks that
-`fake_bin/osascript` is present here before running Python. Because the tool refuses an
-`--output` inside a git working tree, the snapshot is written to a fresh directory under
-`$TMPDIR` (`/tmp` when unset), and the last line compares it with `expected-curation.json`
-without `exported_at`:
+Start it from this `samples/` folder. Because `music_calls` invokes `/usr/bin/osascript`
+directly in production, the sample command injects `$PWD/fake_bin/osascript` through
+`curation_export.Wiring.run`. The guard checks that `fake_bin/osascript` is present here before
+running Python. Because the tool refuses an `--output` inside a git working tree, the snapshot
+is written to a fresh directory under `$TMPDIR` (`/tmp` when unset), and the last line compares
+it with `expected-curation.json` without `exported_at`:
 
 ```bash
 test -x fake_bin/osascript || echo "run this from the samples folder: fake_bin/osascript is not here" >&2
 out="$(mktemp -d "${TMPDIR:-/tmp}/curation_export.XXXXXX")/curation.json"
-test -x fake_bin/osascript && PATH="$PWD/fake_bin:$PATH" python ../curation_export.py --mode export --output "$out"
+test -x fake_bin/osascript && python -c 'import dataclasses, pathlib, sys; sys.path.insert(0, ".."); import curation_export, bounded_run; fake = str(pathlib.Path("fake_bin/osascript").resolve()); w = curation_export.real_wiring(); run = lambda a, t: bounded_run.run_bounded([fake, *a[1:]] if a and a[0] == "/usr/bin/osascript" else a, timeout=t); sys.exit(curation_export.main(["--mode", "export", "--output", sys.argv[1]], wiring=dataclasses.replace(w, run=run)))' "$out"
 test -f "$out" && diff <(grep -v '"exported_at"' expected-curation.json) <(grep -v '"exported_at"' "$out") && echo "matches expected-curation.json except for exported_at"
 ```
 

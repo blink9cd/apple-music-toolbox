@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// How reading one small file ended. The live layer's reader produces it; the core turns it
 /// into a value or a problem description.
@@ -41,6 +42,8 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   public static let curationLabel = "local.music-curation-export.daily"
   /// The default launchd label of the daily backup check agent.
   public static let backupLabel = "local.music-backup-check.daily"
+  /// The default launchd label of the daily play count baseline agent.
+  public static let baselineLabel = "local.music-play-count-baseline.daily"
   /// The default settings path relative to the user's home directory.
   public static let settingsRelativePath =
     "Library/Application Support/apple_music_toolbox/menubar/settings.json"
@@ -129,7 +132,7 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   }
 
   /// Whether `path` is a non-empty absolute path free of ASCII control characters.
-  private static func isValidAbsolutePath(_ path: String) -> Bool {
+  public static func isValidAbsolutePath(_ path: String) -> Bool {
     path.hasPrefix("/") && !hasControlChar(path)
   }
 
@@ -141,5 +144,106 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
     ]
     return requiredPaths.allSatisfy(isValidAbsolutePath)
       && settings.watchPaths.allSatisfy(isValidAbsolutePath)
+  }
+
+  /// Resolved settings plus an optional synthesized Homebrew `PATH`.
+  public struct Loaded: Equatable, Sendable {
+    /// The resolved tray settings.
+    public let settings: ToolboxSettings
+    /// Synthesized child `PATH` when loaded from bundled Homebrew metadata, else `nil`.
+    public let path: String?
+
+    /// Construct a loaded settings result.
+    public init(settings: ToolboxSettings, path: String?) {
+      self.settings = settings
+      self.path = path
+    }
+  }
+
+  /// Injectable filesystem and environment lookup used when resolving Homebrew metadata.
+  public struct HomebrewLookup: Sendable {
+    /// The user's home directory path.
+    public let home: String
+    /// Homebrew roots searched in order.
+    public let roots: [String]
+    /// Inherited `PATH` environment value, if any.
+    public let inheritedPath: String?
+    /// Injectable directory, regular-file, and executable probes.
+    public let probes: HomebrewProbes
+
+    /// Construct a lookup configuration.
+    public init(
+      home: String,
+      roots: [String] = HomebrewRuntime.defaultRoots,
+      inheritedPath: String? = nil,
+      probes: HomebrewProbes
+    ) {
+      self.home = home
+      self.roots = roots
+      self.inheritedPath = inheritedPath
+      self.probes = probes
+    }
+  }
+
+  /// Build `ToolboxSettings` from a resolved portable Homebrew runtime and user `home`.
+  public static func fromHomebrewRuntime(
+    _ runtime: ResolvedHomebrewRuntime,
+    home: String
+  ) -> ToolboxSettings {
+    let dataDir = (home as NSString).appendingPathComponent(defaultDataDirRelativePath)
+    let stateFile = (dataDir as NSString).appendingPathComponent("state.json")
+    let statusHTML = (dataDir as NSString).appendingPathComponent("status.html")
+    let scrobblerLog = (home as NSString).appendingPathComponent(defaultScrobblerLogRelativePath)
+    return ToolboxSettings(
+      format: supportedFormat,
+      python: runtime.python,
+      menubarScript: runtime.script,
+      stateFile: stateFile,
+      statusHTML: statusHTML,
+      scrobblerLog: scrobblerLog,
+      watchPaths: []
+    )
+  }
+
+  /// Load local `settings.json` when present; otherwise fall back to bundled
+  /// `homebrew-runtime.json` and resolve the backing Homebrew formula at runtime.
+  public static func load(
+    settingsExists: Bool,
+    loadSettings: () -> Result<ToolboxSettings, SettingsProblem>,
+    readBundledRuntime: () -> FileRead,
+    lookup: HomebrewLookup
+  ) -> Result<Loaded, SettingsProblem> {
+    HomebrewRuntime.loadWithFallback(
+      settingsExists: settingsExists,
+      loadSettings: { loadSettings().map { Loaded(settings: $0, path: nil) } },
+      loadBundledRuntime: {
+        switch readBundledRuntime() {
+        case .missing:
+          return .failure(SettingsProblem(text: "settings file missing"))
+        case .tooLarge:
+          return .failure(SettingsProblem(text: "bundled homebrew runtime too large"))
+        case .failed(let reason):
+          return .failure(SettingsProblem(text: "bundled homebrew runtime unreadable: \(reason)"))
+        case .data(let data):
+          switch HomebrewRuntimeSpec.decode(data) {
+          case .failure(let error):
+            return .failure(SettingsProblem(text: error.description))
+          case .success(let runtimeConfig):
+            switch HomebrewRuntime.resolve(
+              runtimeConfig,
+              roots: lookup.roots,
+              inheritedPath: lookup.inheritedPath,
+              probes: lookup.probes
+            ) {
+            case .failure(let error):
+              return .failure(SettingsProblem(text: error.description))
+            case .success(let resolved):
+              let settings = fromHomebrewRuntime(resolved, home: lookup.home)
+              return .success(Loaded(settings: settings, path: resolved.path))
+            }
+          }
+        }
+      }
+    )
   }
 }

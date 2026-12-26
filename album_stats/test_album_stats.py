@@ -51,20 +51,24 @@ def _completed(returncode: int, stdout: str) -> subprocess.CompletedProcess[str]
 
 
 def _runner_returning(returncode: int, stdout: str) -> album_stats.Runner:
-    """A fake `run` that answers every invocation with the same result."""
+    """A fake `run` answering the running probe true, then every query identically."""
 
-    def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
         return _completed(returncode, stdout)
 
     return run
 
 
 def _recording_runner(stdout: str) -> tuple[album_stats.Runner, list[float]]:
-    """A fake `run` that records every timeout it is handed and answers `stdout`."""
+    """A fake `run` recording every timeout and answering `stdout` after the probe."""
     seen: list[float] = []
 
-    def run(_args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
         seen.append(timeout)
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
         return _completed(0, stdout)
 
     return run, seen
@@ -81,6 +85,8 @@ def _script_for(artist: str, album: str) -> str:
     captured: list[str] = []
 
     def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
         captured.append(args[-1])
         return _completed(0, "1\t0\t2000")
 
@@ -210,14 +216,9 @@ class AlbumFactsTest(unittest.TestCase):
         )
 
     def test_the_timeout_reaches_the_seam(self) -> None:
-        seen: list[float] = []
-
-        def run(_args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
-            seen.append(timeout)
-            return _completed(0, "1\t1\t1999")
-
+        run, seen = _recording_runner("1\t1\t1999")
         album_facts(artist="A", album="B", run=run, timeout=12.5)
-        self.assertEqual(seen, [12.5])
+        self.assertEqual(seen, [12.5, 12.5])
 
 
 class QueryShapeTest(unittest.TestCase):
@@ -364,12 +365,7 @@ class CommandLineTest(unittest.TestCase):
         self.assertIn("album_stats:", stderr.getvalue())
 
     def test_the_timeout_option_reaches_the_seam(self) -> None:
-        seen: list[float] = []
-
-        def run(_args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
-            seen.append(timeout)
-            return _completed(0, "1\t1\t1999")
-
+        run, seen = _recording_runner("1\t1\t1999")
         with (
             mock.patch("sys.stdout", io.StringIO()),
             mock.patch("sys.stderr", io.StringIO()),
@@ -377,7 +373,7 @@ class CommandLineTest(unittest.TestCase):
             album_stats.main(
                 ["--artist", "A", "--album", "B", "--timeout", "7.5"], run=run
             )
-        self.assertEqual(seen, [7.5])
+        self.assertEqual(seen, [7.5, 7.5])
 
     def test_a_timeout_below_one_second_is_still_a_valid_timeout(self) -> None:
         # The floor is "positive", not "at least one": a fast library can be asked
@@ -391,7 +387,7 @@ class CommandLineTest(unittest.TestCase):
                 ["--artist", "A", "--album", "B", "--timeout", "0.5"], run=run
             )
         self.assertEqual(code, 0)
-        self.assertEqual(seen, [0.5])
+        self.assertEqual(seen, [0.5, 0.5])
 
     def test_a_timeout_that_cannot_bound_a_query_is_a_usage_error(self) -> None:
         # `bounded_run` expires a zero or negative timeout instantly, so without a

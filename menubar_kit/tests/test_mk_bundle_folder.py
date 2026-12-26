@@ -25,6 +25,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mk_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
+import app_signable  # noqa: E402 - on sys.path once _mk_fixtures is imported
 import mk_bundle  # noqa: E402 - on sys.path once _mk_fixtures is imported
 
 #: The bundle folder's name.
@@ -78,7 +79,7 @@ class SignableFolderTest(FolderCase):
         self.kit.write_identity()
         other = self.out_dir.stat().st_uid + 1
         with (
-            mock.patch.object(mk_bundle.app_bundle, "_running_uid", return_value=other),
+            mock.patch.object(app_signable, "_running_uid", return_value=other),
             self.assertRaisesRegex(mk_bundle.Refused, "belongs to another user"),
         ):
             self.build(sign=True)

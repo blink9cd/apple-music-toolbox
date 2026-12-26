@@ -305,7 +305,7 @@ class InstallOutcomeTest(InstallCase):
         steps = [
             *"git build sign verify display".split(),
             f"lsregister -f {_APP}",
-            *"bootout bootstrap bootout".split(),
+            *"bootout enable bootstrap bootout".split(),
         ]
         self.assertEqual(self.kit.log, steps)
         self.assert_installed_and_tidy()

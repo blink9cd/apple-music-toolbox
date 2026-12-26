@@ -118,6 +118,11 @@ class ParsePlayRowsTest(unittest.TestCase):
         for fields in ({"path": "relative/song.m4a"}, {"name": "Invented\rSong"}):
             self.assertEqual(br.parse_play_rows(_row(**fields)).unparsed, 1, fields)
 
+    def test_nul_byte_in_text_field_is_counted(self) -> None:
+        self.assertEqual(
+            br.parse_play_rows(_row(name="bad\x00title")), br.ParsedRows((), 1)
+        )
+
     def test_a_good_row_beside_a_bad_one_still_parses(self) -> None:
         parsed = br.parse_play_rows(_row(count="x") + _row() + "\n")
         self.assertEqual(parsed, br.ParsedRows((_EXPECTED,), 1))

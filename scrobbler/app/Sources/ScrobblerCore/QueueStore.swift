@@ -157,8 +157,9 @@ public struct QueueStore: Sendable {
   static func fileName(for record: ListenRecord) throws(QueueError) -> String {
     guard record.listenType == .single, record.payload.count == 1, let listen = record.payload.first
     else { throw .notASingleListen }
-    let info = listen.trackMetadata.additionalInfo
-    guard let playID = info.lsPlayID else { throw .missingNamePart("ls_play_id") }
+    guard let info = listen.trackMetadata.additionalInfo, let playID = info.lsPlayID else {
+      throw .missingNamePart("ls_play_id")
+    }
     guard let piece = info.lsPiece else { throw .missingNamePart("ls_piece") }
     guard listenedAtRange.contains(listen.listenedAt) else {
       throw .invalidNamePart("listened_at")

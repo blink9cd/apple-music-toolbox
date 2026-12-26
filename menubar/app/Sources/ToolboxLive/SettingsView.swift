@@ -44,6 +44,15 @@ struct SettingsView: View {
       action: action
     )
     .disabled(!state.canRunCommands)
-    if let failure = state.failures[key] { NoteLine(text: failure) }
+    if let failure = state.failures[key] {
+      HStack(spacing: 0) {
+        NoteLine(text: failure)
+        Spacer(minLength: 4)
+        Button("Dismiss") { state.clearFailure(key) }
+          .buttonStyle(.link)
+          .font(.caption)
+      }
+      .padding(.trailing, 6)
+    }
   }
 }

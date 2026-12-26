@@ -105,12 +105,15 @@ public enum RecordBuilder {
       // Capped rather than refused: a play longer than the contract's ceiling still happened.
       let durationPlayed = wholeSeconds(
         min(play.heardSeconds, Double(heard.upperBound)), in: heard),
-      var metadata = trackMetadata(play)
+      let metadata = trackMetadata(
+        play,
+        adding: { info in
+          info.durationPlayed = durationPlayed
+          info.lsPiece = play.piece
+        })
     else {
       return nil
     }
-    metadata.additionalInfo.durationPlayed = durationPlayed
-    metadata.additionalInfo.lsPiece = play.piece
     let listen = Listen(listenedAt: listenedAt, trackMetadata: metadata)
     return ListenRecord(listenType: .single, payload: [listen])
   }
@@ -120,14 +123,18 @@ public enum RecordBuilder {
   public static func nowPlaying(_ play: OpenPlay, state: LsState, positionMs: Int, at time: Double)
     -> NowPlayingRecord?
   {
-    guard NumberBound.lsMeasuredAt.range.contains(time), var metadata = trackMetadata(play) else {
+    let seconds = Double(positionMs) / millisecondsPerSecond
+    guard NumberBound.lsMeasuredAt.range.contains(time),
+      let metadata = trackMetadata(
+        play,
+        adding: { info in
+          info.lsPositionSeconds = clamped(seconds, to: NumberBound.lsPositionSeconds.range)
+          info.lsState = state
+          info.lsMeasuredAt = time
+        })
+    else {
       return nil
     }
-    let seconds = Double(positionMs) / millisecondsPerSecond
-    metadata.additionalInfo.lsPositionSeconds = clamped(
-      seconds, to: NumberBound.lsPositionSeconds.range)
-    metadata.additionalInfo.lsState = state
-    metadata.additionalInfo.lsMeasuredAt = time
     return NowPlayingRecord(
       listenType: .playingNow, payload: [NowPlayingItem(trackMetadata: metadata)])
   }
@@ -160,7 +167,9 @@ public enum RecordBuilder {
   }
 
   /// The track part both records share; nil without an artist and a title.
-  static func trackMetadata(_ play: OpenPlay) -> TrackMetadata? {
+  static func trackMetadata(_ play: OpenPlay, adding: (inout AdditionalInfo) -> Void)
+    -> TrackMetadata?
+  {
     let snap = play.snapshot ?? TrackSnapshot()
     guard let artist = text(snap.artist) ?? text(play.noticeArtist),
       let title = text(snap.name) ?? text(play.noticeName)
@@ -170,6 +179,7 @@ public enum RecordBuilder {
     var info = playInfo(play, snap)
     addTags(snap, artist: artist, to: &info)
     addMusicFields(snap, to: &info)
+    adding(&info)
     return TrackMetadata(
       artistName: artist, trackName: title, releaseName: text(snap.album) ?? text(play.noticeAlbum),
       additionalInfo: info)

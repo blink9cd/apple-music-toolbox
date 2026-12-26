@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import atomic_write
+from amt_scrobbler_entry import unix_to_iso
 
 #: Default byte cap for small status/config JSON documents.
 MAX_JSON_BYTES: Final = 64 * 1024
@@ -32,7 +33,7 @@ def read_json_dict(
     try:
         raw = atomic_write.read_bytes_nofollow(path, max_bytes=max_bytes).data
         parsed = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -81,3 +82,29 @@ def scan_curation_snapshots(
         if isinstance(summary, dict):
             info["summary"] = summary
     return info, last_activity
+
+
+def scan_baseline_state(
+    state_path: Path, pending_dir: Path
+) -> tuple[dict[str, object], str | None]:
+    """Read `play_count_baseline` `state.json` and count regular `pending/*.json` files."""
+    details: dict[str, object] = {}
+    last_activity: str | None = None
+    state_doc = read_json_dict(state_path)
+    if state_doc is not None:
+        raw_ts = state_doc.get("last_success_at")
+        if isinstance(raw_ts, int) and not isinstance(raw_ts, bool):
+            iso = unix_to_iso(raw_ts)
+            if iso is not None:
+                last_activity = details["last_success_at"] = iso
+    try:
+        with os.scandir(pending_dir) as entries:
+            count = sum(
+                1
+                for entry in entries
+                if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False)
+            )
+    except OSError:
+        count = 0
+    details["pending_count"] = count
+    return details, last_activity

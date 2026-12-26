@@ -12,10 +12,12 @@ timeout. Measured on a library of about 21,000 file tracks, 12 tracks refreshed 
 took 0.32 s and in 12 separate calls 2.1 s, so the one-call-per-track form costs about an hour
 a library.
 
-This tool batches instead. `--whole-library` refreshes 500 tracks a call: tracks 101 to 600
-took 4.04 s in one call on the same library, about 8 ms a track; a real whole-library run took about 4 minutes
-20 seconds, about 12 ms a track. Explicit mode refreshes only the files you name, with two calls an album folder.
-Every call is bounded, and a run that meets a timeout stops rather than queueing behind it.
+This tool batches instead. `--whole-library` refreshes 100 tracks a call by default
+(override with `--batch-size`): smaller batches stay inside the 30 s AppleEvent bound even
+under heavy iCloud Drive write-back load after bulk tag edits. Explicit mode refreshes only
+the files you name, bulk-reading each candidate album's tracks in one AppleEvent and
+refreshing matched tracks by id in chunks of 25. Every call is bounded, and a run that meets
+a timeout stops rather than queueing behind it.
 
 The lyrics tools never call it: they write the paths they changed to a plain list file
 (`--changed-list`), and this tool reads that list with `--tracks-from`, so they learn nothing
@@ -40,19 +42,21 @@ of Music.app.
 ## Usage
 
 ```text
-tag_refresh.py --whole-library [--dry-run]
+tag_refresh.py --whole-library [--batch-size N] [--dry-run]
 tag_refresh.py [--track <mp3> ...] [--album <dir> ...] [--tracks-from <file|->] [--dry-run]
-               [--missing-list <file>]
+               [--missing-list <file>] [--remaining-list <file>]
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--whole-library` | off | Refresh every file track Music.app holds, in batches. Refused with any other source. |
+| `--batch-size` | `100` | Whole-library mode only: tracks refreshed per AppleScript call (positive integer). |
 | `--track` | none | One MP3 to refresh; repeatable. |
 | `--album` | none | Every MP3 under this folder, hidden folders skipped, so a multi-disc album's disc folders count; repeatable. |
 | `--tracks-from` | none | A list file (the contract below); `-` reads standard input. Given once. |
 | `--dry-run` | off | Do everything but refresh: count the batches, or look up and match the named files and report what would be refreshed. |
 | `--missing-list` | none | Explicit mode only: after the run, write the MP3s reported `not in Music` to this file, one path a line (below). Left out, no file is written. |
+| `--remaining-list` | none | Explicit mode only: after the run, write the MP3s of every stopped album to this file, one path a line, so the run can be resumed with `--tracks-from`. Left out, no file is written. |
 
 Exactly one mode is required: `--whole-library`, or at least one of the three explicit
 sources. Neither, or `--whole-library` with a source, is a usage error, exit `2`.
@@ -62,24 +66,25 @@ usage error too, rather than a list dropped without a word.
 ## The two modes
 
 **`--whole-library`** counts the library's file tracks in one call, then refreshes
-`file tracks i thru j of library playlist 1` in one call per batch of 500, with a progress
-line per batch on stderr. It looks nothing up. A track added to or removed from the library
-during the run shifts the later indexes, so one track may be refreshed twice or missed once;
-the next run catches it.
+`file tracks i thru j of library playlist 1` in one call per batch (`100` tracks by default,
+or `--batch-size N`), with a progress line per batch on stderr. It looks nothing up. A track
+added to or removed from the library during the run shifts the later indexes, so one track
+may be refreshed twice or missed once; the next run catches it.
 
 **Explicit mode** refreshes the MP3s that `--track`, `--album`, and `--tracks-from` name.
 The sources combine, and each file counts once, however many times and by whichever paths it
 is named: they are united by device and inode. The MP3s are grouped by their folder, and for
-each album folder the tool makes two calls:
+each album folder the tool runs:
 
-1. **Look up.** Every file track whose album is one of the folder's names (below), each
-   answered as its `id`, persistent ID, and file path. The script escapes each percent
-   sign, U+001F, tab and line break in the path as a percent sign and two hex digits,
-   and the parser reads it back, so a path holding one can neither split its row nor
-   forge another.
-2. **Refresh by id.** Each matched track by direct `track id N`, refreshed only when its
-   persistent ID is still the one the lookup answered; a track whose ID changed, or that is
-   gone, is counted `stale` and never refreshed blind.
+1. **Look up.** Bulk-reads `{id, persistent ID, location}` of every file track whose album
+   is one of the folder's names (below) in one AppleEvent per candidate name. The script
+   escapes each percent sign, U+001F, tab and line break in the path as a percent sign and
+   two hex digits, and the parser reads it back, so a path holding one can neither split its
+   row nor forge another.
+2. **Refresh by id.** Each matched track by direct `track id N`, sent in chunks of 25 tracks
+   per call so large album folders never accumulate past the 35 s call timeout, refreshed
+   only when its persistent ID is still the one the lookup answered; a track whose ID
+   changed, or that is gone, is counted `stale` and never refreshed blind.
 
 A row is matched to a named MP3 by the device and inode its path stats to, never by the path
 text: Music answers the resolved path (an iCloud Drive library's real location, say), which is
@@ -116,13 +121,16 @@ Each skipped input is one stderr line, naming where it came from:
 A folder that `--album` reaches a second time through a link is reported too, and is walked
 once; it does not change the exit code.
 
-## The missing list
+## The missing and remaining lists
 
 `--missing-list FILE` writes every MP3 an explicit run reported `not in Music` to `FILE`, in
 the list format above, in report order, so the list can be read back with `--tracks-from`
-once the files are in Music, or handed to whatever repairs them. A dry run writes it too; a
-run with nothing missing writes an empty file; a run stopped by a timeout or Ctrl-C writes
-what it found before the stop. A path holding a linefeed cannot be written in the format,
+once the files are in Music, or handed to whatever repairs them. `--remaining-list FILE`
+writes every MP3 belonging to a `stopped` album (both `not refreshed` and `may be partly
+refreshed`) in report order, so a run interrupted by a timeout or Ctrl-C can be resumed
+directly with `--tracks-from <file>`. A dry run writes both lists too; a run with nothing
+missing or remaining writes an empty file; a run stopped by a timeout or Ctrl-C writes what
+it found or left before the stop. A path holding a linefeed cannot be written in the format,
 so it is reported on stderr instead.
 
 **Nothing is ever added to Music.app.** A file Music lacks may be half of a copy that never
@@ -169,14 +177,20 @@ file tracks: a 500-track batch took 4.04 s, and 12 tracks by direct `track id` 0
 they guard against is the event that never answers: on the same library, a lookup `whose
 location is` one file gave no answer in 120 s.
 
-**A timeout ends the run.** Killing `osascript` does not stop Music: after a killed call it
-stayed busy for about 20 s more, so the next call would queue behind the abandoned one.
-The report names what was not refreshed: the track range from the batch that timed out to the
-last track for `--whole-library`, and the album folder in hand and every later one for
-explicit mode. A folder whose refresh call timed out is reported as
-`stopped (may be partly refreshed)`, not as untouched, because Music may already have refreshed
-some of its tracks; run it again to be sure. Any other failed call is local: that batch or album folder reports its error
-and the run goes on.
+**A transient timeout is retried once after Music answers again; a persistent timeout ends
+the run.** Killing `osascript` does not stop Music: after a killed call (or right after a
+bulk tag rewrite on iCloud Drive) Music can stay busy for tens of seconds, so firing the
+next call immediately would queue behind it. On a timeout, the tool instead polls a
+lightweight `get player state` probe across escalating waits (`5, 10, 20, 30, 45 s`, about
+110 s total); as soon as Music answers promptly, it retries that call once and continues.
+If Music stays unresponsive past the wait window (for example, a locked session or a modal
+dialog) or the retry itself times out, the run stops cleanly. The report names what was not
+refreshed: the track range from the batch that timed out to the last track for
+`--whole-library`, and the album folder in hand and every later one for explicit mode (also
+written to `--remaining-list` when given). A folder whose refresh call timed out is reported
+as `stopped (may be partly refreshed)`, not as untouched, because Music may already have
+refreshed some of its tracks; run it again to be sure. Any other failed call is local: that
+batch or album folder reports its error and the run goes on.
 
 **A timeout on the very first call, every run, is usually a locked session, not a dialog.**
 While the login session is locked, Music answers no Apple event at all, even `get player

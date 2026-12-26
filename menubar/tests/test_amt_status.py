@@ -31,6 +31,25 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(report.exit_code, 0)
         self.assertEqual(report.rows, (amt_status.OFF_ROW,))
 
+    def test_a_late_switch_read_alone_exits_75(self) -> None:
+        self.kit.put_app()
+        self.kit.hanging.add("print-disabled")
+        report = amt_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, 75, report.reasons)
+
+    def test_an_absent_agent_whose_switch_read_was_late_exits_75(self) -> None:
+        self.kit.put_app()
+        self.kit.launchd.loaded.clear()
+        self.kit.hanging.add("print-disabled")
+        report = amt_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, 75, report.reasons)
+
+    def test_an_absent_agent_whose_switch_is_on_needs_attention(self) -> None:
+        self.kit.put_app()
+        self.kit.launchd.loaded.clear()
+        report = amt_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, 1)
+
     def test_not_installed_cannot_judge(self) -> None:
         report = amt_status.gather_status(self.kit.host, self.kit.layout)
         self.assertEqual(report.exit_code, 2)
@@ -45,6 +64,7 @@ class StatusTest(unittest.TestCase):
         report = amt_status.gather_status(self.kit.host, self.kit.layout)
         self.assertEqual(report.exit_code, 1)
         self.assertIn(("settings", "unreadable"), report.rows)
+        self.assertIn("Repair Settings", report.reasons[0].text)
 
     def test_missing_settings_needs_attention(self) -> None:
         self.kit.put_app()
@@ -52,6 +72,7 @@ class StatusTest(unittest.TestCase):
         report = amt_status.gather_status(self.kit.host, self.kit.layout)
         self.assertEqual(report.exit_code, 1)
         self.assertIn(("settings", "unreadable"), report.rows)
+        self.assertIn("Repair Settings", report.reasons[0].text)
 
     def test_non_object_settings_needs_attention(self) -> None:
         self.kit.put_app()
@@ -59,6 +80,7 @@ class StatusTest(unittest.TestCase):
         report = amt_status.gather_status(self.kit.host, self.kit.layout)
         self.assertEqual(report.exit_code, 1)
         self.assertIn(("settings", "unreadable"), report.rows)
+        self.assertIn("Repair Settings", report.reasons[0].text)
 
     def test_unsupported_settings_format_needs_attention(self) -> None:
         self.kit.put_app()
@@ -72,6 +94,29 @@ class StatusTest(unittest.TestCase):
         report = amt_status.gather_status(self.kit.host, self.kit.layout)
         self.assertEqual(report.exit_code, 1)
         self.assertIn(("settings", "unsupported format"), report.rows)
+
+    def test_bool_format_in_settings_is_unsupported_and_recursion_error_unreadable(
+        self,
+    ) -> None:
+        from unittest import mock
+
+        self.kit.put_app()
+        self.kit.write_settings(
+            {
+                "format": True,
+                "python": str(self.kit.python),
+                "menubar_script": str(self.kit.host.script.resolve()),
+            }
+        )
+        report = amt_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, 1)
+        self.assertIn(("settings", "unsupported format"), report.rows)
+        with mock.patch.object(
+            amt_status.json, "loads", side_effect=RecursionError("deep")
+        ):
+            report_deep = amt_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report_deep.exit_code, 1)
+        self.assertIn(("settings", "unreadable"), report_deep.rows)
 
     def test_missing_menubar_script_needs_attention(self) -> None:
         self.kit.put_app()

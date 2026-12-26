@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 from collections.abc import Mapping
 from datetime import date
@@ -19,18 +20,11 @@ from typing import NamedTuple
 
 #: Sibling ``tag_refresh/src/`` folder holding the shared atomic/no-clobber write seam.
 SEAM_DIR = Path(__file__).resolve().parents[2] / "tag_refresh" / "src"
-_ROOTS = list(Path(__file__).resolve().parents)[:5]
+# atomic_write sits directly under the project root (this file's great-grandparent),
+# beside curation_export/, so it takes one fixed place rather than walking ancestors.
 sys.path += [
     str(SEAM_DIR),
-    *[
-        str(folder)
-        for ancestor in _ROOTS
-        for folder in (
-            ancestor / "utilities" / "atomic_write",
-            ancestor / "atomic_write",
-        )
-        if (folder / "atomic_write.py").is_file()
-    ][:1],
+    str(Path(__file__).resolve().parents[2] / "atomic_write"),
 ]
 
 import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
@@ -85,7 +79,7 @@ def validate_snapshot_bytes(data: bytes) -> bool:
     """Return True if *data* is a valid UTF-8 v1 curation snapshot JSON object."""
     try:
         parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return False
     if not isinstance(parsed, dict):
         return False
@@ -190,8 +184,14 @@ def write_dated_snapshot(
     """
     if keep < 0:
         raise StoreError(f"keep must be non-negative, got {keep}")
-    if not output_dir.is_dir():
-        raise StoreError(f"{output_dir} is not a directory")
+    try:
+        dir_stat = output_dir.lstat()
+    except OSError as error:
+        raise StoreError(f"{output_dir} is not a directory") from error
+    if atomic_write.is_link_like(
+        dir_stat.st_mode, getattr(dir_stat, "st_file_attributes", 0)
+    ) or not stat.S_ISDIR(dir_stat.st_mode):
+        raise StoreError(f"{output_dir} is not a real directory")
     target = output_dir / snapshot_filename(on_date)
     # Pass *target* rather than *output_dir* because `working_tree_of` inspects the
     # target's parent directory (i.e. *output_dir* itself, including a repo root).

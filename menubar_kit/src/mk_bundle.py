@@ -32,7 +32,9 @@ The steps themselves are signed_app's (`app_bundle` builds, assembles and signs,
 values from its layout and its options.
 
 The signing identity is a local setting, read by swift_gate's own reader from a file that
-must live outside every checkout. It is never printed: it is shown only by
+must live outside every checkout: the layout's own `signing_config`, or the file a build
+names for itself (a release build's Developer ID identity, say, kept apart from the
+development identity every local build uses). It is never printed: it is shown only by
 `render_identity`, and every codesign output passes through `redact` first.
 
 A refusal is `Refused` (exit 2); a build, sign or verify that fails is `BuildFailed`
@@ -46,7 +48,9 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -55,6 +59,7 @@ from types import MappingProxyType
 from typing import Final
 
 import app_bundle
+import atomic_write
 import swgate_signing
 from app_bundle import BuildFailed, Refused, bundle_executable, verify_argv
 from app_host import Host
@@ -63,6 +68,7 @@ from mk_layout import Layout
 
 __all__ = [
     "DEFAULT_OPTIONS",
+    "HOMEBREW_RUNTIME_RESOURCE",
     "SCRATCH_DIRNAME",
     "BuildFailed",
     "BundleOptions",
@@ -74,8 +80,32 @@ __all__ = [
     "read_identity",
     "run_build",
     "scratch_path",
+    "validate_formula",
+    "validate_homebrew_runtime",
+    "validate_notarize_profile",
     "verify_argv",
 ]
+
+#: What a leading home stands as in a signing setting's path.
+_HOME_PREFIX: Final = "~/"
+#: The resource file name written into `Contents/Resources/` for portable Homebrew builds.
+HOMEBREW_RUNTIME_RESOURCE: Final = "homebrew-runtime.json"
+#: Allowed Homebrew formula token: lowercase ASCII alphanumeric hyphen-separated segments.
+_FORMULA_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", re.ASCII)
+#: Maximum accepted Homebrew formula token length.
+_MAX_FORMULA_LEN: Final = 64
+#: Allowed Keychain notarization profile identifier (matches `sa_notarize`).
+_PROFILE_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,64}$", re.ASCII)
+#: Allowed optional tap identifier: `<owner>/<tap>`.
+_TAP_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,64}$", re.ASCII)
+#: Allowed key name in the optional `scripts` map.
+_SCRIPT_KEY_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,64}$", re.ASCII)
+#: Allowed top-level keys in `homebrew-runtime.json`.
+_HOMEBREW_KEYS: Final = frozenset(
+    {"formula", "python_rel", "script_rel", "scripts", "tap"}
+)
+#: Prefix every portable runtime relative path must stay inside.
+_LIBEXEC_PREFIX: Final = "libexec/"
 
 #: The folder inside the data folder every build scratches into.
 SCRATCH_DIRNAME: Final = ".scratch"
@@ -113,10 +143,93 @@ class BundleOptions:
     plist_extra: Mapping[str, object] = field(default_factory=_no_extra)
     #: What makes the bundle's resources; None copies none.
     resources: ResourcesFor | None = None
+    #: Optional entitlements property list signed into the bundle.
+    entitlements: Path | None = None
+    #: Request a secure timestamp (``--timestamp``) when signing (requires Developer ID).
+    secure_timestamp: bool = False
+    #: Optional portable Homebrew runtime metadata written to ``homebrew-runtime.json``.
+    homebrew_runtime: Mapping[str, object] | None = None
 
 
 #: The plain bundle: no hardened runtime, no extra key, no resource.
 DEFAULT_OPTIONS: Final[BundleOptions] = BundleOptions()
+
+
+def _has_control_char(value: str) -> bool:
+    """Return True when `value` contains any ASCII control character."""
+    return any(ord(ch) <= 0x1F or ord(ch) == 0x7F for ch in value)
+
+
+def _validate_libexec_relpath(key: str, value: object) -> str:
+    """Validate that `value` is a clean relative path under ``libexec/``."""
+    if not isinstance(value, str) or not value or _has_control_char(value):
+        raise Refused(f"homebrew_runtime.{key} must be a non-empty relative path")
+    if value.startswith(("/", "~")) or "\\" in value or ":" in value:
+        raise Refused(f"homebrew_runtime.{key} must be a POSIX relative path")
+    parts = value.split("/")
+    if not value.startswith(_LIBEXEC_PREFIX) or any(
+        part in ("", ".", "..") for part in parts
+    ):
+        raise Refused(
+            f"homebrew_runtime.{key} must stay under {_LIBEXEC_PREFIX!r} "
+            "with no '.' or '..' segments"
+        )
+    return value
+
+
+def validate_formula(formula: object) -> str:
+    """Validate a Homebrew formula token; raise `Refused` when malformed."""
+    if (
+        not isinstance(formula, str)
+        or len(formula) > _MAX_FORMULA_LEN
+        or not _FORMULA_RE.fullmatch(formula)
+    ):
+        raise Refused("homebrew_runtime.formula must be a valid Homebrew formula token")
+    return formula
+
+
+def validate_notarize_profile(profile: str) -> str:
+    """Validate a Keychain notarization profile before compiling; raise `Refused` if bad."""
+    if not _PROFILE_RE.fullmatch(profile) or profile.startswith("-"):
+        raise Refused(
+            "notarize_profile must be 1 to 64 ASCII characters [A-Za-z0-9._-] "
+            "and must not start with '-'"
+        )
+    return profile
+
+
+def validate_homebrew_runtime(runtime: Mapping[str, object]) -> dict[str, object]:
+    """Validate `runtime` for ``homebrew-runtime.json``; return a normalized dict."""
+    unknown = set(runtime) - _HOMEBREW_KEYS
+    if unknown:
+        names = ", ".join(sorted(unknown))
+        raise Refused(f"homebrew_runtime contains unknown key(s): {names}")
+    formula = validate_formula(runtime.get("formula"))
+    normalized: dict[str, object] = {
+        "formula": formula,
+        "python_rel": _validate_libexec_relpath(
+            "python_rel", runtime.get("python_rel")
+        ),
+        "script_rel": _validate_libexec_relpath(
+            "script_rel", runtime.get("script_rel")
+        ),
+    }
+    if "scripts" in runtime:
+        raw_scripts = runtime["scripts"]
+        if not isinstance(raw_scripts, Mapping):
+            raise Refused("homebrew_runtime.scripts must be a mapping")
+        scripts: dict[str, str] = {}
+        for name, rel in raw_scripts.items():
+            if not isinstance(name, str) or not _SCRIPT_KEY_RE.fullmatch(name):
+                raise Refused(f"homebrew_runtime.scripts key {name!r} is invalid")
+            scripts[name] = _validate_libexec_relpath(f"scripts.{name}", rel)
+        normalized["scripts"] = scripts
+    if "tap" in runtime:
+        tap = runtime["tap"]
+        if not isinstance(tap, str) or not _TAP_RE.fullmatch(tap) or ".." in tap:
+            raise Refused("homebrew_runtime.tap must be '<owner>/<tap>'")
+        normalized["tap"] = tap
+    return normalized
 
 
 def scratch_path(host: Host, layout: Layout, package: Path) -> Path:
@@ -146,9 +259,32 @@ def info_plist(layout: Layout, options: BundleOptions = DEFAULT_OPTIONS) -> byte
     )
 
 
-def read_identity(host: Host, layout: Layout) -> str:
-    """The configured signing identity; Refused when absent, inside a checkout or malformed."""
-    return app_bundle.read_identity(host, layout.paths(host.home).signing_config)
+def _signing_config_path(text: str, home: Path) -> Path:
+    """`text` as a path, a leading ``~/`` standing for `home`."""
+    if text.startswith(_HOME_PREFIX):
+        return home / text.removeprefix(_HOME_PREFIX)
+    return Path(text)
+
+
+def read_identity(
+    host: Host, layout: Layout, *, signing_config: str | None = None
+) -> str:
+    """The configured signing identity, or ad-hoc (`-`) with a warning when absent.
+
+    A present setting inside a checkout or malformed is still `Refused`. With
+    `signing_config`, that file is read in place of the layout's, and its absence is
+    `Refused` too: a build that names its identity must never fall back to another.
+    """
+    if signing_config is not None:
+        return app_bundle.read_identity(
+            host, _signing_config_path(signing_config, host.home)
+        )
+    return app_bundle.read_identity(
+        host,
+        layout.paths(host.home).signing_config,
+        allow_adhoc=True,
+        warn=lambda message: print(f"WARNING: {message}", file=host.err),
+    )
 
 
 def _make_missing_out_dir(out_dir: Path) -> None:
@@ -209,12 +345,28 @@ def _output_folder(
 
 
 def _resources(
-    host: Host, scratch: Path, options: BundleOptions
+    host: Host,
+    scratch: Path,
+    options: BundleOptions,
+    validated_runtime: Mapping[str, object] | None,
 ) -> Mapping[str, Path]:  # pragma: only-on posix
-    """The resources `options` makes from the scratch folder, or none."""
-    if options.resources is None:
-        return _NO_RESOURCES
-    return options.resources(host, scratch)
+    """The resources `options` makes from the scratch folder, plus any Homebrew runtime."""
+    base = (
+        _NO_RESOURCES if options.resources is None else options.resources(host, scratch)
+    )
+    if validated_runtime is None:
+        return base
+    if HOMEBREW_RUNTIME_RESOURCE in base:
+        raise Refused(f"bundle resources already provide {HOMEBREW_RUNTIME_RESOURCE!r}")
+    runtime_file = scratch / HOMEBREW_RUNTIME_RESOURCE
+    atomic_write.replace_text(
+        runtime_file,
+        json.dumps(validated_runtime, indent=2, sort_keys=True, ensure_ascii=True)
+        + "\n",
+    )
+    merged = dict(base)
+    merged[HOMEBREW_RUNTIME_RESOURCE] = runtime_file
+    return merged
 
 
 def build_bundle(
@@ -227,15 +379,29 @@ def build_bundle(
     options: BundleOptions = DEFAULT_OPTIONS,
 ) -> Path:  # pragma: only-on posix
     """Build `package`, assemble and, with an `identity`, sign and verify; return the bundle."""
+    validated_runtime = (
+        None
+        if options.homebrew_runtime is None
+        else validate_homebrew_runtime(options.homebrew_runtime)
+    )
+    if options.secure_timestamp and identity == app_bundle.ADHOC_IDENTITY:
+        raise Refused(
+            "ad-hoc signing identity '-' cannot be combined with secure_timestamp=True"
+        )
     folder = _output_folder(host, out_dir, identity)
     scratch = _prepare_scratch(host, layout, package)
     built = app_bundle.swift_build(host, package, scratch, layout.executable)
     plist = info_plist(layout, options)
-    resources = _resources(host, scratch, options)
+    resources = _resources(host, scratch, options, validated_runtime)
     bundle = app_bundle.assemble(layout, folder, built, plist, resources=resources)
     if identity is not None:
         app_bundle.sign_bundle(
-            host, bundle, identity, hardened_runtime=options.hardened_runtime
+            host,
+            bundle,
+            identity,
+            hardened_runtime=options.hardened_runtime,
+            entitlements=options.entitlements,
+            secure_timestamp=options.secure_timestamp,
         )
     return bundle
 
@@ -249,12 +415,24 @@ def run_build(
     sign: bool,
     options: BundleOptions = DEFAULT_OPTIONS,
     identity: str | None = None,
+    signing_config: str | None = None,
 ) -> int:  # pragma: only-on posix
-    """`--mode build --out DIR [--sign]`: 0 built, and with --sign signed and verified."""
+    """`--mode build --out DIR [--sign]`: 0 built, and with --sign signed and verified.
+
+    `signing_config` is `--signing-config`'s text, the setting `read_identity` reads.
+    """
+    if signing_config is not None and not sign:
+        raise Refused("--signing-config needs a signed build")
+    if signing_config is not None and identity is not None:
+        raise Refused("name an identity or a signing setting, not both")
+    if options.homebrew_runtime is not None:
+        validate_homebrew_runtime(options.homebrew_runtime)
     chosen = (
         identity
         if identity is not None
-        else (read_identity(host, layout) if sign else None)
+        else (
+            read_identity(host, layout, signing_config=signing_config) if sign else None
+        )
     )
     bundle = build_bundle(host, layout, package, out_dir, chosen, options=options)
     note = ""

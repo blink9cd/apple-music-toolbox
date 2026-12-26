@@ -7,6 +7,7 @@ hidden ``.<name>.icloud`` placeholder files.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat as stat_module
 from collections.abc import Callable
@@ -21,17 +22,27 @@ _ICLOUD_SUFFIX = ".icloud"
 _MIN_PLACEHOLDER_LEN = len("..icloud")
 _DS_STORE_NAME = ".DS_Store"
 _GIT_DIR_NAME = ".git"
+#: The hex digits of a path's digest that name it: 64 bits, far past any library's size.
+_ID_LEN = 16
 
 
 @dataclass(frozen=True)
 class FolderScan:
-    """Per-folder counts from a single read-only scan."""
+    """Per-folder counts from a single read-only scan, and the `path_id`s counted."""
 
     path: Path
     files_scanned: int
     dataless_count: int
     icloud_placeholder_count: int
     unreadable_entries: int
+    #: The dataless files and the placeholders, sorted.
+    offloaded_ids: tuple[str, ...]
+    unreadable_ids: tuple[str, ...]
+
+
+def path_id(path: Path) -> str:
+    """What tells *path* from any other without naming it: the start of its SHA-256."""
+    return hashlib.sha256(os.fsencode(path)).hexdigest()[:_ID_LEN]
 
 
 def is_icloud_placeholder(name: str) -> bool:
@@ -58,7 +69,8 @@ def scan_folder(
     """Scan *root* recursively without opening files or following symlinks.
 
     Skips ``.DS_Store`` entries and ``.git`` directories. Counts unreadable entries and
-    unreadable subdirectories in ``unreadable_entries``. Raises ``OSError`` if *root*
+    unreadable subdirectories in ``unreadable_entries``, and names each file or folder it
+    counts by its ``path_id``. Raises ``OSError`` if *root*
     itself cannot be scanned.
     """
     root_info = lstat(root)
@@ -67,7 +79,8 @@ def scan_folder(
     files_scanned = 0
     dataless_count = 0
     icloud_placeholder_count = 0
-    unreadable_entries = 0
+    offloaded: list[str] = []
+    unreadable: list[str] = []
     pending: list[Path] = [root]
 
     while pending:
@@ -78,7 +91,7 @@ def scan_folder(
         except OSError:
             if current == root:
                 raise
-            unreadable_entries += 1
+            unreadable.append(path_id(current))
             continue
 
         for entry in entry_list:
@@ -89,7 +102,7 @@ def scan_folder(
             try:
                 info = lstat(entry_path)
             except OSError:
-                unreadable_entries += 1
+                unreadable.append(path_id(entry_path))
                 continue
 
             mode = info.st_mode
@@ -100,13 +113,17 @@ def scan_folder(
                 files_scanned += 1
                 if is_icloud_placeholder(name):
                     icloud_placeholder_count += 1
+                    offloaded.append(path_id(entry_path))
                 elif _is_dataless(info):
                     dataless_count += 1
+                    offloaded.append(path_id(entry_path))
 
     return FolderScan(
         path=root,
         files_scanned=files_scanned,
         dataless_count=dataless_count,
         icloud_placeholder_count=icloud_placeholder_count,
-        unreadable_entries=unreadable_entries,
+        unreadable_entries=len(unreadable),
+        offloaded_ids=tuple(sorted(offloaded)),
+        unreadable_ids=tuple(sorted(unreadable)),
     )

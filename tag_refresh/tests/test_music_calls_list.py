@@ -76,7 +76,7 @@ class CountTracksTest(unittest.TestCase):
             run.calls,
             [
                 (
-                    ["osascript", "-e", music_calls.COUNT_TRACKS_SCRIPT],
+                    ["/usr/bin/osascript", "-e", music_calls.COUNT_TRACKS_SCRIPT],
                     music_calls.CALL_TIMEOUT_SECONDS,
                 )
             ],
@@ -112,7 +112,7 @@ class ListTracksTest(unittest.TestCase):
             [
                 (
                     [
-                        "osascript",
+                        "/usr/bin/osascript",
                         "-e",
                         music_calls_list.LIST_TRACKS_SCRIPT,
                         "--",
@@ -123,6 +123,12 @@ class ListTracksTest(unittest.TestCase):
                 )
             ],
         )
+
+    def test_per_item_error_handler_reraises_fatal_apple_event_codes(self) -> None:
+        script = music_calls_list.LIST_TRACKS_SCRIPT
+        for code in ("-1712", "-1743", "-1744", "-600", "-609"):
+            with self.subTest(code=code):
+                self.assertIn(code, script)
 
     def test_a_range_that_cannot_exist_is_refused_before_any_call(self) -> None:
         for first, last in ((0, 3), (5, 4), (-1, -1)):
@@ -249,12 +255,12 @@ class ListScriptTextTest(unittest.TestCase):
         self.assertIn("set end of trackFiles to trackFile", lines)
 
     def test_the_one_by_one_read_re_raises_music_s_timeout(self) -> None:
-        # A timeout swallowed by the `try` would read as "no file", a false finding.
+        # Fatal Apple Event errors swallowed by the `try` would read as "no file".
         lines = stripped_lines(music_calls_list.LIST_TRACKS_SCRIPT)
         header = lines.index("on error errorText number errorNumber")
         self.assertEqual(
             lines[header + 1],
-            "if errorNumber is -1712 then error errorText number errorNumber",
+            "if errorNumber is in {-1712, -1743, -1744, -600, -609} then error errorText number errorNumber",
         )
         self.assertEqual(lines[header + 2], "end try")
 

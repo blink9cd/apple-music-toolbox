@@ -1,8 +1,8 @@
-"""Read-only, script-free four-tab HTML status window for Apple Music Toolbox.
+"""Read-only, script-free five-tab HTML status window for Apple Music Toolbox.
 
 Built exclusively on `status_page_kit`: strict `default-src 'none'` CSP with a SHA-256
-style hash, CSS-only radio tabs (`overview`, `scrobbler`, `curation`, `backup`), light
-and dark theme tokens, and `esc` on every untrusted state value.
+style hash, CSS-only radio tabs (`overview`, `scrobbler`, `curation`, `backup`,
+`baseline`), light and dark theme tokens, and `esc` on every untrusted state value.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `status_page_kit`
 on `sys.path`.
@@ -14,9 +14,21 @@ from collections.abc import Mapping
 from typing import Final
 
 import status_page_kit as kit
+from amt_page_words import (
+    WAITING_LABEL,
+    aggregate_status,
+    as_dict,
+    as_str,
+    as_str_list,
+    is_problem,
+    is_waiting,
+    reasons_section,
+    summary_text,
+    verdict_meta,
+)
 
 _PAGE_TITLE: Final = "Apple Music Toolbox"
-_TAB_KEYS: Final = ("overview", "scrobbler", "curation", "backup")
+_TAB_KEYS: Final = ("overview", "scrobbler", "curation", "backup", "baseline")
 
 #: Solid toolbox + arched handle + cut-out beamed eighth note in `currentColor`.
 _TOOLBOX_MARK: Final = (
@@ -63,39 +75,11 @@ _STYLE: Final = (
 )
 
 
-def _as_dict(value: object) -> dict[str, object]:
-    """Return `value` when it is a dict, otherwise an empty dict."""
-    return value if isinstance(value, dict) else {}
-
-
-def _as_str(value: object, default: str = "") -> str:
-    """Return `value` when it is a non-empty string, otherwise `default`."""
-    return value if isinstance(value, str) and value else default
-
-
-def _as_str_list(value: object) -> list[str]:
-    """Return string items from `value` when it is a list, else an empty list."""
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str) and item]
-
-
-def _verdict_meta(verdict: str) -> tuple[str, str, str]:
-    """Map a job verdict to `(label, pill_class, health_class)`."""
-    if verdict == "healthy":
-        return "Healthy", "st", "h ok"
-    if verdict == "attention":
-        return "Attention", "st warn", "h warn"
-    if verdict == "error":
-        return "Error", "st bad", "h bad"
-    return "Not Installed", "st off", "h"
-
-
 def _schedule_text(job: Mapping[str, object]) -> str:
     """Format a job's schedule as `Daily at HH:MM`, `Keep-alive daemon`, or dash."""
     if job.get("kind") == "daemon":
         return "Keep-alive daemon"
-    sched = _as_dict(job.get("schedule"))
+    sched = as_dict(job.get("schedule"))
     hour = sched.get("hour")
     minute = sched.get("minute")
     if (
@@ -123,44 +107,13 @@ def _kv_table(pairs: list[tuple[str, str]]) -> str:
     return kit.table(("Field", "Value"), rows, frozenset())
 
 
-def _reasons_section(verdict: str, reasons: list[str]) -> str:
-    """Render an attention/error reasons table when `reasons` is non-empty."""
-    if not reasons:
-        return ""
-    pill_cls = "st bad" if verdict == "error" else "st warn"
-    pill_label = "Error" if verdict == "error" else "Attention"
-    rows = [
-        kit.el(
-            "tr",
-            kit.el("td", kit.el("span", pill_label, pill_cls)) + kit.cell(reason),
-        )
-        for reason in reasons
-    ]
-    return kit.el("h3", "Attention &amp; Diagnostics") + kit.table(
-        ("Severity", "Reason"), rows, frozenset()
-    )
-
-
-def _aggregate_status(jobs: list[dict[str, object]]) -> tuple[str, str]:
-    """Return `(badge_label, pill_class)` summarizing all installed jobs."""
-    installed = [job for job in jobs if job.get("installed") is True]
-    if not installed:
-        return "Not Installed", "st off"
-    verdicts = {str(job.get("verdict", "")) for job in installed}
-    if "error" in verdicts:
-        return "Error", "st bad"
-    if "attention" in verdicts:
-        return "Needs Attention", "st warn"
-    return "All Healthy", "st"
-
-
 def _overview_panel(
     jobs: list[dict[str, object]],
     runner: dict[str, object],
     generated_at: str,
 ) -> str:
     """Render the Overview tab panel with aggregate badge, 3 job cards, and Runner card."""
-    agg_label, agg_cls = _aggregate_status(jobs)
+    agg_label, agg_cls = aggregate_status(jobs)
     banner = kit.el(
         "div",
         _TOOLBOX_MARK
@@ -179,20 +132,17 @@ def _overview_panel(
     )
     cards: list[str] = []
     for job in jobs:
-        verdict = _as_str(job.get("verdict"), "not_installed")
-        v_label, v_cls, _ = _verdict_meta(verdict)
+        v_label, v_cls, _ = verdict_meta(job)
         head = kit.el(
             "div",
-            kit.el("p", kit.esc(_as_str(job.get("title"), "Job")), "card-title")
+            kit.el("p", kit.esc(as_str(job.get("title"), "Job")), "card-title")
             + kit.el("span", kit.esc(v_label), v_cls),
             "card-head",
         )
-        summary = kit.el(
-            "p", kit.esc(_as_str(job.get("summary"), kit.DASH)), "summary-line"
-        )
+        summary = kit.el("p", kit.esc(summary_text(job)), "summary-line")
         kv = _kv_block(
             [
-                ("Last activity", _as_str(job.get("last_activity_at"), kit.DASH)),
+                ("Last activity", as_str(job.get("last_activity_at"), kit.DASH)),
                 ("Schedule", _schedule_text(job)),
             ]
         )
@@ -202,6 +152,8 @@ def _overview_panel(
     r_healthy = runner.get("healthy") is True
     if not r_installed:
         r_label, r_cls = "Not Installed", "st off"
+    elif is_waiting(runner):
+        r_label, r_cls = WAITING_LABEL, "st off"
     elif r_healthy:
         r_label, r_cls = "Healthy", "st"
     else:
@@ -212,10 +164,8 @@ def _overview_panel(
         + kit.el("span", kit.esc(r_label), r_cls),
         "card-head",
     )
-    runner_summary = kit.el(
-        "p", kit.esc(_as_str(runner.get("summary"), kit.DASH)), "summary-line"
-    )
-    runner_kv = _kv_block([("Bundle path", _as_str(runner.get("app_path"), kit.DASH))])
+    runner_summary = kit.el("p", kit.esc(summary_text(runner)), "summary-line")
+    runner_kv = _kv_block([("Bundle path", as_str(runner.get("app_path"), kit.DASH))])
     cards.append(kit.el("div", runner_head + runner_summary + runner_kv, "card"))
 
     grid = kit.el("div", "".join(cards), "grid")
@@ -224,10 +174,10 @@ def _overview_panel(
 
 def _format_now_playing(raw: object) -> str:
     """Format scrobbler `now_playing` dict into a readable string or dash."""
-    np = _as_dict(raw)
-    artist = _as_str(np.get("artist_name"))
-    track = _as_str(np.get("track_name"))
-    album = _as_str(np.get("release_name"))
+    np = as_dict(raw)
+    artist = as_str(np.get("artist_name"))
+    track = as_str(np.get("track_name"))
+    album = as_str(np.get("release_name"))
     parts = [p for p in (artist, track) if p]
     if not parts:
         return kit.DASH
@@ -256,7 +206,7 @@ def _automation_text(details: Mapping[str, object]) -> str:
     denied = details.get("automation_denied")
     if denied is True:
         return "Denied"
-    asked = _as_str(details.get("automation_asked_at"))
+    asked = as_str(details.get("automation_asked_at"))
     if asked:
         return f"Waiting since {asked}"
     if denied is False:
@@ -269,22 +219,22 @@ def _scrobbler_panel(job: Mapping[str, object]) -> str:
     heading = kit.el("h2", "Scrobbler")
     if job.get("installed") is not True:
         return f'<section class="panel" id="p-scrobbler">{heading}{kit.empty("Scrobbler is not installed.")}</section>'
-    details = _as_dict(job.get("details"))
+    details = as_dict(job.get("details"))
     pairs = [
-        ("Summary", _as_str(job.get("summary"), kit.DASH)),
+        ("Summary", summary_text(job)),
         ("Now playing", _format_now_playing(details.get("now_playing"))),
         ("Music running", _format_bool(details.get("music_running"))),
         ("Playing", _format_bool(details.get("playing"))),
-        ("Heartbeat at", _as_str(details.get("heartbeat_at"), kit.DASH)),
-        ("Started at", _as_str(details.get("started_at"), kit.DASH)),
+        ("Heartbeat at", as_str(details.get("heartbeat_at"), kit.DASH)),
+        ("Started at", as_str(details.get("started_at"), kit.DASH)),
         ("Queue backlog", _format_int(details.get("queue_backlog"))),
-        ("Oldest queued", _as_str(details.get("oldest_queued_at"), kit.DASH)),
+        ("Oldest queued", as_str(details.get("oldest_queued_at"), kit.DASH)),
         ("Refused count", _format_int(details.get("refused_count"))),
-        ("Last queued", _as_str(details.get("last_queued_at"), kit.DASH)),
-        ("Last sent", _as_str(details.get("last_sent_at"), kit.DASH)),
-        ("Last send error", _as_str(details.get("last_send_error"), "None")),
+        ("Last queued", as_str(details.get("last_queued_at"), kit.DASH)),
+        ("Last sent", as_str(details.get("last_sent_at"), kit.DASH)),
+        ("Last send error", as_str(details.get("last_send_error"), "None")),
         ("Automation", _automation_text(details)),
-        ("Log path", _as_str(job.get("log_path"), kit.DASH)),
+        ("Log path", as_str(job.get("log_path"), kit.DASH)),
     ]
     body = _kv_table(pairs)
     raw_rows = details.get("rows")
@@ -301,9 +251,7 @@ def _scrobbler_panel(job: Mapping[str, object]) -> str:
         body += kit.el("h3", "CLI Status Rows") + kit.table(
             ("Item", "State"), cli_rows, frozenset()
         )
-    body += _reasons_section(
-        _as_str(job.get("verdict")), _as_str_list(job.get("reasons"))
-    )
+    body += reasons_section(job)
     return f'<section class="panel" id="p-scrobbler">{heading}{body}</section>'
 
 
@@ -312,15 +260,15 @@ def _curation_panel(job: Mapping[str, object]) -> str:
     heading = kit.el("h2", "Curation Export")
     if job.get("installed") is not True:
         return f'<section class="panel" id="p-curation">{heading}{kit.empty("Curation Export is not installed.")}</section>'
-    details = _as_dict(job.get("details"))
-    snap_summary = _as_dict(details.get("summary"))
+    details = as_dict(job.get("details"))
+    snap_summary = as_dict(details.get("summary"))
     pairs = [
-        ("Summary", _as_str(job.get("summary"), kit.DASH)),
+        ("Summary", summary_text(job)),
         ("Schedule", _schedule_text(job)),
-        ("Output directory", _as_str(details.get("output_dir"), kit.DASH)),
+        ("Output directory", as_str(details.get("output_dir"), kit.DASH)),
         ("Keep snapshots", _format_int(details.get("keep"))),
         ("Max age (days)", _format_int(details.get("max_age_days"))),
-        ("Latest snapshot", _as_str(details.get("latest_date"), kit.DASH)),
+        ("Latest snapshot", as_str(details.get("latest_date"), kit.DASH)),
         ("Latest age (days)", _format_int(details.get("latest_age_days"))),
         ("Tracks exported", _format_int(snap_summary.get("tracks_exported"))),
         ("Playlists exported", _format_int(snap_summary.get("playlists_exported"))),
@@ -332,8 +280,8 @@ def _curation_panel(job: Mapping[str, object]) -> str:
         [
             kit.el(
                 "tr",
-                kit.cell(_as_str(item.get("date"), kit.DASH), "mono")
-                + kit.cell(_as_str(item.get("filename"), kit.DASH), "mono")
+                kit.cell(as_str(item.get("date"), kit.DASH), "mono")
+                + kit.cell(as_str(item.get("filename"), kit.DASH), "mono")
                 + kit.num(_format_int(item.get("size_bytes"))),
             )
             for item in recent
@@ -346,9 +294,7 @@ def _curation_panel(job: Mapping[str, object]) -> str:
         body += kit.el("h3", "Recent Snapshots") + kit.table(
             ("Date", "Filename", "Bytes"), snap_rows, frozenset({2})
         )
-    body += _reasons_section(
-        _as_str(job.get("verdict")), _as_str_list(job.get("reasons"))
-    )
+    body += reasons_section(job)
     return f'<section class="panel" id="p-curation">{heading}{body}</section>'
 
 
@@ -357,27 +303,42 @@ def _backup_panel(job: Mapping[str, object]) -> str:
     heading = kit.el("h2", "Backup Check")
     if job.get("installed") is not True:
         return f'<section class="panel" id="p-backup">{heading}{kit.empty("Backup Check is not installed.")}</section>'
-    details = _as_dict(job.get("details"))
-    watched = _as_str_list(details.get("paths"))
+    details = as_dict(job.get("details"))
+    watched = as_str_list(details.get("paths"))
     pairs = [
-        ("Summary", _as_str(job.get("summary"), kit.DASH)),
+        ("Summary", summary_text(job)),
         ("Schedule", _schedule_text(job)),
         ("Watched paths", ", ".join(watched) if watched else kit.DASH),
         ("Max backup age (days)", _format_int(details.get("max_backup_age_days"))),
         ("Max status age (days)", _format_int(details.get("max_status_age_days"))),
-        ("Last checked", _as_str(details.get("checked_at"), kit.DASH)),
-        ("Recorded verdict", _as_str(details.get("recorded_line"), kit.DASH)),
+        ("Last checked", as_str(details.get("checked_at"), kit.DASH)),
+        ("Recorded verdict", as_str(details.get("recorded_line"), kit.DASH)),
     ]
-    body = _kv_table(pairs) + _reasons_section(
-        _as_str(job.get("verdict")), _as_str_list(job.get("reasons"))
-    )
+    body = _kv_table(pairs) + reasons_section(job)
     return f'<section class="panel" id="p-backup">{heading}{body}</section>'
+
+
+def _baseline_panel(job: Mapping[str, object]) -> str:
+    """Render the Play Count Baseline tab panel."""
+    heading = kit.el("h2", "Play Count Baseline")
+    if job.get("installed") is not True:
+        return f'<section class="panel" id="p-baseline">{heading}{kit.empty("Play Count Baseline is not installed.")}</section>'
+    details = as_dict(job.get("details"))
+    pairs = [
+        ("Summary", summary_text(job)),
+        ("Schedule", _schedule_text(job)),
+        ("Max age (days)", _format_int(details.get("max_age_days"))),
+        ("Last submitted", as_str(details.get("last_success_at"), kit.DASH)),
+        ("Pending snapshots", _format_int(details.get("pending_count"))),
+    ]
+    body = _kv_table(pairs) + reasons_section(job)
+    return f'<section class="panel" id="p-baseline">{heading}{body}</section>'
 
 
 def _tab_badge(job: Mapping[str, object]) -> tuple[str, kit.BadgeTone]:
     """Return `(count_text, badge_tone)` for a job's sidebar tab."""
-    reasons = _as_str_list(job.get("reasons"))
-    verdict = _as_str(job.get("verdict"))
+    reasons = as_str_list(job.get("reasons"))
+    verdict = as_str(job.get("verdict"))
     cls = "bad" if verdict == "error" else "warn"
     tone = kit.count_tone([cls for _ in reasons])
     return str(len(reasons)), tone
@@ -385,21 +346,22 @@ def _tab_badge(job: Mapping[str, object]) -> tuple[str, kit.BadgeTone]:
 
 # fuzz-target
 def render_html(state: Mapping[str, object]) -> str:
-    """Render the complete read-only four-tab `status.html` page from `state`."""
-    generated_at = _as_str(state.get("generated_at"), kit.TIME_UNKNOWN)
-    runner = _as_dict(state.get("runner"))
+    """Render the complete read-only five-tab `status.html` page from `state`."""
+    generated_at = as_str(state.get("generated_at"), kit.TIME_UNKNOWN)
+    runner = as_dict(state.get("runner"))
     raw_jobs = state.get("jobs")
     jobs = (
         [item for item in raw_jobs if isinstance(item, dict)]
         if isinstance(raw_jobs, list)
         else []
     )
-    by_id = {_as_str(job.get("id")): job for job in jobs}
+    by_id = {as_str(job.get("id")): job for job in jobs}
     scrobbler = by_id.get("scrobbler", {})
     curation = by_id.get("curation_export", {})
     backup = by_id.get("backup_check", {})
+    baseline = by_id.get("play_count_baseline", {})
 
-    agg_label, _ = _aggregate_status(jobs)
+    agg_label, _ = aggregate_status(jobs)
     top = kit.el(
         "header",
         kit.el("h1", _TOOLBOX_MARK + kit.esc(_PAGE_TITLE))
@@ -414,16 +376,16 @@ def render_html(state: Mapping[str, object]) -> str:
             kit.el(
                 "div",
                 kit.el("span", "", "dot")
-                + kit.el("span", kit.esc(_as_str(job.get("title"), "Job")), "hname")
+                + kit.el("span", kit.esc(as_str(job.get("title"), "Job")), "hname")
                 + kit.el(
                     "span",
-                    kit.esc(_verdict_meta(_as_str(job.get("verdict")))[0]),
+                    kit.esc(verdict_meta(job)[0]),
                     "state",
                 ),
                 "hhead",
             )
-            + kit.el("span", kit.esc(_as_str(job.get("summary"), kit.DASH)), "hline"),
-            _verdict_meta(_as_str(job.get("verdict")))[2],
+            + kit.el("span", kit.esc(summary_text(job)), "hline"),
+            verdict_meta(job)[2],
         )
         for job in jobs
     )
@@ -431,12 +393,13 @@ def render_html(state: Mapping[str, object]) -> str:
     all_problem_classes = [
         "bad" if job.get("verdict") == "error" else "warn"
         for job in jobs
-        if job.get("installed") is True and job.get("verdict") in ("attention", "error")
+        if is_problem(job)
     ]
     overview_tone = kit.count_tone(all_problem_classes)
     s_cnt, s_tone = _tab_badge(scrobbler)
     c_cnt, c_tone = _tab_badge(curation)
     b_cnt, b_tone = _tab_badge(backup)
+    p_cnt, p_tone = _tab_badge(baseline)
     tabs = kit.el(
         "div",
         kit.tab_label(
@@ -444,7 +407,8 @@ def render_html(state: Mapping[str, object]) -> str:
         )
         + kit.tab_label("scrobbler", "Scrobbler", s_cnt, tone=s_tone)
         + kit.tab_label("curation", "Curation Export", c_cnt, tone=c_tone)
-        + kit.tab_label("backup", "Backup Check", b_cnt, tone=b_tone),
+        + kit.tab_label("backup", "Backup Check", b_cnt, tone=b_tone)
+        + kit.tab_label("baseline", "Play Count Baseline", p_cnt, tone=p_tone),
         "tabs",
     )
     sidebar = (
@@ -460,6 +424,7 @@ def render_html(state: Mapping[str, object]) -> str:
         + _scrobbler_panel(scrobbler)
         + _curation_panel(curation)
         + _backup_panel(backup)
+        + _baseline_panel(baseline)
     )
     shell = kit.el(
         "div",
@@ -467,6 +432,7 @@ def render_html(state: Mapping[str, object]) -> str:
         + kit.tab_input("scrobbler")
         + kit.tab_input("curation")
         + kit.tab_input("backup")
+        + kit.tab_input("baseline")
         + sidebar
         + kit.el("main", panels),
         "shell",

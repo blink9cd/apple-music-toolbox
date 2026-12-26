@@ -47,7 +47,7 @@ _RUN_TIMEOUT_S = 120
 COMMAND = f"""\
 test -x fake_bin/osascript || echo "{_WRONG_FOLDER}: fake_bin/osascript is not here" >&2
 out="$(mktemp -d "${{TMPDIR:-/tmp}}/play_count_baseline.XXXXXX")/baseline.json"
-test -x fake_bin/osascript && PATH="$PWD/fake_bin:$PATH" TZ=UTC python ../play_count_baseline.py --output "$out"
+test -x fake_bin/osascript && TZ=UTC python -c 'import dataclasses, pathlib, sys; sys.path.insert(0, ".."); import play_count_baseline, bounded_run; fake = str(pathlib.Path("fake_bin/osascript").resolve()); w = play_count_baseline.real_wiring(); run = lambda a, t: bounded_run.run_bounded([fake, *a[1:]] if a and a[0] == "/usr/bin/osascript" else a, timeout=t); sys.exit(play_count_baseline.main(["--output", sys.argv[1]], wiring=dataclasses.replace(w, run=run)))' "$out"
 test -f "$out" && diff <(grep -v '"{_VARYING}"' expected-baseline.json) <(grep -v '"{_VARYING}"' "$out") && echo "matches expected-baseline.json but for {_VARYING}"
 """
 

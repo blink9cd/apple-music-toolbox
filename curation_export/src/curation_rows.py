@@ -29,7 +29,7 @@ _MAX_RATING = 100
 _PID = r"[0-9A-Fa-f]{16}"
 _NUMBER = rf"[0-9]{{1,{_MAX_NUMBER_DIGITS}}}"
 _POS_ID = r"[1-9][0-9]{0,8}"
-_TEXT = r"[^\t\r]*"
+_TEXT = r"[^\t\r\x00]*"
 _PATH = r"(?:/[^\t\r\x00]*)?"
 _BOOL = r"(?:true|false)"
 _RATING_KIND = r"(?:user|computed)"
@@ -56,7 +56,7 @@ _TRACK_ID_LINE = re.compile(_PID)
 class RawTrack:
     """One library track as reported by `TRACK_CURATION_SCRIPT`.
 
-    ``rating`` and ``album_rating`` are populated (0..100) only when their corresponding
+    ``rating`` and ``album_rating`` are populated (1..100) only when their corresponding
     rating kind is ``"user"``; computed or out-of-range ratings are stored as ``None``.
     """
 

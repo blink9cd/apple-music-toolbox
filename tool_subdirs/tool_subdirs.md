@@ -44,7 +44,7 @@ reachability rule and a stray rule while `tests/` has its own.
 
 `folder_layout` accepts a multi-script folder via `[tool.folder_layout].allow`, and
 `file_length` accepts an over-cap file via `[tool.file_length].exclude`. Both are
-**whole-target opt-outs** (`folder_layout.py:316` skips an allowlisted folder entirely), so
+**whole-target opt-outs** (`folder_layout.check_folders` skips an allowlisted folder entirely), so
 using either to decompose buys the split at the price of a permanent blind spot. A pruned
 subdirectory is a **typed location** instead: the parent stays fully gated, and only the
 declared directory is exempt, under rules this module states.
@@ -323,9 +323,7 @@ in a file the operator's own shell runs.
 
 Every `.sh` in a `lib/` is sourced by definition, so the directory could serve as the
 declaration and put its contents in scope automatically. That change is **deferred, not
-rejected**: `shell_lint.py` sits at 698 lines against a 500-line cap with its baseline entry
-at 698, so it cannot gain a line until roughly 200 come out of it, disproportionate to a
-scope predicate. Recorded here so the gap is known rather than invisible.
+rejected**, so the gap is recorded here rather than invisible.
 
 Until then the rule is **Tier 3, per adopting tool**: assert it in that tool's own suite with
 a test that globs the `lib/` directory, so a new helper is covered the day it lands.

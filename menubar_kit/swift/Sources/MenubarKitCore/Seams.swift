@@ -14,7 +14,8 @@ public protocol Cancellable: AnyObject {
 /// a file importing both reads unambiguously.
 @MainActor
 public protocol MenubarClock: AnyObject {
-  /// Seconds on a monotonic clock: only differences between readings mean anything.
+  /// Seconds on a monotonic clock that stops while the Mac sleeps: only differences between
+  /// readings mean anything, and each difference is time awake.
   var now: Double { get }
   /// Run `body` every `seconds` until canceled, first after one period.
   func repeating(every seconds: Double, _ body: @escaping @MainActor () -> Void)

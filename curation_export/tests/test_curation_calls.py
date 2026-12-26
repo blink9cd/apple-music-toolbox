@@ -69,7 +69,14 @@ class ListCurationTracksTest(unittest.TestCase):
         curation_calls.list_curation_tracks(1, 1, run=fake)
         self.assertEqual(
             fake.calls[-1],
-            ["osascript", "-e", curation_calls.TRACK_CURATION_SCRIPT, "--", "1", "1"],
+            [
+                "/usr/bin/osascript",
+                "-e",
+                curation_calls.TRACK_CURATION_SCRIPT,
+                "--",
+                "1",
+                "1",
+            ],
         )
 
     def test_reply_parses_back_to_tracks(self) -> None:
@@ -94,6 +101,23 @@ class ListCurationTracksTest(unittest.TestCase):
         with self.assertRaises(music_calls.CallFailed):
             curation_calls.list_curation_tracks(1, 1, run=fake)
 
+    def test_per_item_error_handlers_reraise_fatal_apple_event_codes(self) -> None:
+        for script_name, script in (
+            ("TRACK_CURATION_SCRIPT", curation_calls.TRACK_CURATION_SCRIPT),
+            ("PLAYLISTS_SCRIPT", curation_calls.PLAYLISTS_SCRIPT),
+        ):
+            lines = [line.strip() for line in script.splitlines()]
+            handlers = [
+                lines[i + 1]
+                for i, line in enumerate(lines)
+                if line.startswith("on error ")
+            ]
+            self.assertGreater(len(handlers), 0, script_name)
+            for handler in handlers:
+                for code in ("-1712", "-1743", "-1744", "-600", "-609"):
+                    with self.subTest(script=script_name, code=code):
+                        self.assertIn(code, handler)
+
 
 class ListPlaylistsTest(unittest.TestCase):
     """`list_playlists` sends the playlists script with no extra arguments."""
@@ -102,7 +126,8 @@ class ListPlaylistsTest(unittest.TestCase):
         fake = fx.FakeMusic(playlists=[fx.INVENTED_PLAYLIST])
         curation_calls.list_playlists(run=fake)
         self.assertEqual(
-            fake.calls[-1], ["osascript", "-e", curation_calls.PLAYLISTS_SCRIPT]
+            fake.calls[-1],
+            ["/usr/bin/osascript", "-e", curation_calls.PLAYLISTS_SCRIPT],
         )
 
     def test_reply_parses_back_to_playlists(self) -> None:
@@ -141,7 +166,7 @@ class ListPlaylistTracksTest(unittest.TestCase):
         self.assertEqual(
             fake.calls[-1],
             [
-                "osascript",
+                "/usr/bin/osascript",
                 "-e",
                 curation_calls.PLAYLIST_TRACKS_SCRIPT,
                 "--",

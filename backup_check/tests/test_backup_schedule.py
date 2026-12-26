@@ -22,6 +22,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src")]
 
 import backup_schedule as sched  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_status  # noqa: E402 - import follows the sys.path bootstrap above
 import launchd_agent  # noqa: E402 - backup_schedule puts utilities on sys.path
 
 _NOW = datetime(2026, 12, 12, 12, 0, 0, tzinfo=timezone.utc)
@@ -132,9 +133,9 @@ def _eval_status(
     *,
     now: datetime = _NOW,
     check_runner: Callable[[], str | None] = lambda: None,
-) -> sched.StatusResult:
+) -> backup_status.StatusResult:
     """Invoke ``evaluate_status`` with test defaults."""
-    return sched.evaluate_status(
+    return backup_status.evaluate_status(
         config_path=cfg_path, status_path=st_path, now=now, check_runner=check_runner
     )
 
@@ -329,6 +330,7 @@ class LocateRunnerTest(unittest.TestCase):
             expected_argv = [
                 str(python_exe), str(runner_script), "locate",
                 "--python", str(python_exe), "--script", str(script_path),
+                "--codesign-timeout", "50",
             ]  # fmt: skip
             self.assertEqual(seen, [expected_argv])
 
@@ -447,7 +449,8 @@ class EvaluateStatusTest(unittest.TestCase):
             ):
                 sched.save_status(st_path, sched.RecordedStatus(_FRESH, code, line))
                 result = _eval_status(cfg_path, st_path)
-                self.assertEqual(result, sched.StatusResult(code, line))
+                told = line if code == 0 else f"{line}; finished {_FRESH}"
+                self.assertEqual((result.exit_code, result.line), (code, told))
                 self.assertLess(len(result.line), 200)
 
     def test_status_exit_2_on_missing_config_or_missing_or_stale_status(self) -> None:
@@ -465,18 +468,19 @@ class EvaluateStatusTest(unittest.TestCase):
             stale = _eval_status(cfg_path, st_path)
             self.assertEqual(stale.exit_code, 2)
             self.assertIn("3d old", stale.line)
+            self.assertIn("last check, 2026-12-09T07:30:00Z,", stale.line)
 
     def test_status_exit_1_on_runner_error_and_accepts_naive_utc_now(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg_path, st_path = root / "config.json", root / "status.json"
             sched.save_config(cfg_path, sched.ScheduleConfig((root,)))
+            sched.save_status(st_path, sched.RecordedStatus(_FRESH, 0, "ok"))
             long_reason = "runner mismatch\n" + ("x" * 260)
             result = _eval_status(cfg_path, st_path, check_runner=lambda: long_reason)
             self.assertEqual(result.exit_code, 1)
             self.assertLess(len(result.line), 200)
             self.assertNotIn("\n", result.line)
-            sched.save_status(st_path, sched.RecordedStatus(_FRESH, 0, "ok"))
             naive = _eval_status(cfg_path, st_path, now=datetime(2026, 12, 12, 12, 0))
             self.assertEqual(naive.exit_code, 0)
 

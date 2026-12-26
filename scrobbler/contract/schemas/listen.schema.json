@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://listensmith.invalid/contract/1/listen.schema.json",
   "title": "listensmith listen submission (single or import)",
-  "$comment": "ListenBrainz's single and import shapes as pinned in common.schema.json, plus the ls_ keys a listen carries. The ListenBrainz minimum is artist, title and listened_at; this contract also requires the client and its version, and seconds heard.",
+  "$comment": "ListenBrainz's single and import shapes as pinned in common.schema.json, plus the ls_ keys a listen carries. The ListenBrainz minimum is artist, title and listened_at; when ls_play_id is present (native adapters), this contract also requires the client, its version, and seconds heard.",
   "type": "object",
   "required": ["listen_type", "payload"],
   "properties": {
@@ -44,8 +44,11 @@
           "default": 1
         }
       },
-      "required": ["submission_client", "submission_client_version"],
-      "anyOf": [{ "required": ["duration_played"] }, { "required": ["duration_played_ms"] }],
+      "if": { "required": ["ls_play_id"] },
+      "then": {
+        "required": ["submission_client", "submission_client_version"],
+        "anyOf": [{ "required": ["duration_played"] }, { "required": ["duration_played_ms"] }]
+      },
       "dependentRequired": { "ls_piece": ["ls_play_id"] },
       "unevaluatedProperties": false
     }

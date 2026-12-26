@@ -46,9 +46,11 @@ def _escaped(text: str) -> str:
 
 
 def _answering(stdout: str) -> recently_added.Runner:
-    """A fake `run` whose Music.app prints exactly *stdout*."""
+    """A fake `run` answering the running probe true, then *stdout*."""
 
-    def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return subprocess.CompletedProcess(["osascript"], 0, "true\n", "")
         return subprocess.CompletedProcess(["osascript"], 0, stdout, "")
 
     return run

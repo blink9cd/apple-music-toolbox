@@ -356,6 +356,17 @@ class RowsOfTest(unittest.TestCase):
             ],
         )
 
+    def test_read_rows_installs_progress_handler_and_aborts_on_timeout(self) -> None:
+        with (
+            TemporaryDirectory() as scratch,
+            mock.patch.object(pd, "_QUERY_TIMEOUT_SECONDS", -1.0),
+            mock.patch.object(pd, "_PROGRESS_STEPS", 1),
+        ):
+            path = Path(scratch) / "db"
+            path.write_bytes(_db(pf.Row(1, pf.base("F00"), "A", 5)))
+            with self.assertRaises(pd.DatabaseRefused):
+                pd.read_rows(path)
+
 
 if __name__ == "__main__":
     unittest.main()

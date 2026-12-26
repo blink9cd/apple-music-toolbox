@@ -58,6 +58,9 @@ import script_text
 # `Runner`. Injected so every branch is reachable with no real `osascript`.
 Runner = Callable[[list[str], float], "subprocess.CompletedProcess[str]"]
 
+#: macOS's own osascript binary by absolute path, never resolved through PATH.
+OSASCRIPT = "/usr/bin/osascript"
+
 # How long AppleScript waits for the reply to each Apple event the script sends, set
 # by `with timeout of`. On expiry the script gets error -1712 and stops, while Music
 # goes on with the request: the bound turns one slow event into a typed failure
@@ -78,6 +81,8 @@ CALL_TIMEOUT_SECONDS = 35.0
 
 # The error number AppleScript reports when an Apple event outlives `with timeout of`.
 _APPLE_EVENT_TIMED_OUT = -1712
+#: AppleEvent errors meaning automation is denied (-1743) or cannot ask (-1744).
+FATAL_AUTOMATION_ERRORS = frozenset({-1743, -1744})
 
 # The error number osascript prints at the end of its reason line, `... (-1712)`.
 # Anchored to the end, so a "(-1712)" quoted earlier in the text (inside a name, say)
@@ -98,6 +103,18 @@ _REPLY_EXCERPT_CHARS = 60
 
 # Not inside `tell application "Music"`: any such block launches the application.
 IS_RUNNING_SCRIPT = 'application "Music" is running'
+
+# Lightweight readiness probe used after a timeout to tell whether Music.app's Apple
+# event queue has drained before retrying once.
+READY_PROBE_TIMEOUT_SECONDS = 5
+# Client-side kill for the readiness probe: five seconds past the in-script bound,
+# matching `CALL_TIMEOUT_SECONDS`'s margin without waiting 35 s on a 5 s probe.
+READY_PROBE_CLIENT_TIMEOUT_SECONDS = READY_PROBE_TIMEOUT_SECONDS + 5.0
+READY_PROBE_SCRIPT = f"""tell application "Music"
+    with timeout of {READY_PROBE_TIMEOUT_SECONDS} seconds
+        return player state as string
+    end timeout
+end tell"""
 
 COUNT_SCRIPT = f"""tell application "Music"
     with timeout of {IN_SCRIPT_TIMEOUT_SECONDS} seconds
@@ -127,21 +144,17 @@ REFRESH_RANGE_SCRIPT = f"""on run argv
     return ""
 end run"""
 
-# argv: album names. `whose album is` answered in about 0.2 s on a library of about
-# 21,000 file tracks, where a lookup by location or persistent ID scans the library;
-# each name is bound to a local first, so the filter compares against text rather
-# than an argv reference.
-# Each track's `location` is read into a local before `POSIX path of`: inside this
-# `tell`, `POSIX path of (location of t)` is sent to Music as part of the object
-# specifier and Music answered -1728 for every track, where `POSIX path of` a local
-# is a coercion of the alias done in the script (verified live, 2026-10-19: no rows
-# the first way, 12 well-formed ones this way). The one expected absence, a track
-# with no file, reads as `missing value` and is skipped by the `if`. There is no
-# `try`: every other error ends the call non-zero, Music's -1712 included, so a
-# failure can never read as "these tracks are not in Music". The path goes through
-# `escapedText`, the shared handler the script opens with (`script_text`), so a path
-# holding a tab or a line break can neither split its row nor forge another, and
-# `refresh_match.parse_rows` reads it back exactly.
+# argv: album names. Bulk-reading `{id, persistent ID, location}` of every matching track
+# sends one Apple event per candidate album name instead of 3*N+1 per-track events
+# (measured on a 55-track album in a ~21,000-track library: 0.36 s vs 5.02 s). Music
+# answers -1728 when no track matches `whose album is`; only -1728 is caught so -1712
+# timeouts and real errors still fail loudly. Each `location` is read into `trackFile`
+# before `POSIX path of` so the coercion runs locally on the alias (not as an object
+# specifier inside `tell`, which answered -1728 for every track). A track with no file
+# reads as `missing value` and is skipped. The path goes through `escapedText`, the
+# shared handler the script opens with (`script_text`), so a path holding a tab or a
+# line break can neither split its row nor forge another, and `refresh_match.parse_rows`
+# reads it back exactly.
 LOOKUP_SCRIPT = (
     script_text.ESCAPE_HANDLER
     + f"""
@@ -151,10 +164,17 @@ on run argv
         with timeout of {IN_SCRIPT_TIMEOUT_SECONDS} seconds
             repeat with albumName in argv
                 set albumText to contents of albumName
-                set albumTracks to (every file track of library playlist 1 whose album is albumText)
-                repeat with albumTrack in albumTracks
-                    set trackFile to location of albumTrack
-                    if trackFile is not missing value then set output to output & ((id of albumTrack) as string) & tab & (persistent ID of albumTrack) & tab & (my escapedText(POSIX path of trackFile)) & linefeed
+                set trackIds to {{}}
+                set trackPids to {{}}
+                set trackLocs to {{}}
+                try
+                    set {{trackIds, trackPids, trackLocs}} to {{id, persistent ID, location}} of (every file track of library playlist 1 whose album is albumText)
+                on error errorText number errorNumber
+                    if errorNumber is not -1728 then error errorText number errorNumber
+                end try
+                repeat with i from 1 to count of trackIds
+                    set trackFile to item i of trackLocs
+                    if trackFile is not missing value then set output to output & ((item i of trackIds) as string) & tab & (item i of trackPids) & tab & (my escapedText(POSIX path of trackFile)) & linefeed
                 end repeat
             end repeat
         end timeout
@@ -253,21 +273,29 @@ def _unexpected(reply: str) -> CallFailed:
     )
 
 
-def call(script: str, args: Sequence[str], run: Runner) -> str:
+def call(
+    script: str,
+    args: Sequence[str],
+    run: Runner,
+    *,
+    timeout: float = CALL_TIMEOUT_SECONDS,
+) -> str:
     """Run *script* with *args* as its argv; return stdout or raise a typed outcome.
 
     Public: play_count_baseline sends its own script through it. `--` precedes the
     arguments, so one starting with a dash reaches the script as data instead of
     being parsed as an osascript option.
     """
-    argv = ["osascript", "-e", script]
+    argv = [OSASCRIPT, "-e", script]
     if args:
         argv += ["--", *args]
+    if any("\x00" in part for part in argv):
+        raise CallFailed("cannot pass a NUL byte to osascript")
     try:
-        result = run(argv, CALL_TIMEOUT_SECONDS)
+        result = run(argv, timeout)
     except subprocess.TimeoutExpired:
         raise CallTimedOut(
-            f"osascript did not finish within {CALL_TIMEOUT_SECONDS:g} s"
+            f"osascript did not finish within {timeout:g} s"
             " and was killed; Music may still be busy"
         ) from None
     except OSError as exc:
@@ -286,11 +314,35 @@ def is_running(*, run: Runner) -> bool:
     Raises `CallTimedOut` or `CallFailed` when the probe cannot answer; the caller
     treats both as "cannot start" and can name which in its message.
     """
-    reply = call(IS_RUNNING_SCRIPT, (), run)
+    reply = call(IS_RUNNING_SCRIPT, (), run, timeout=READY_PROBE_CLIENT_TIMEOUT_SECONDS)
     match = _BOOLEAN_REPLY.fullmatch(reply)
     if match is None:
         raise _unexpected(reply)
     return match.group(1) == "true"
+
+
+def is_responsive(*, run: Runner, check_running: bool = True) -> bool:
+    """Whether Music.app is running and answers `player state` within the probe bound.
+
+    Re-raises `CallFailed` for fatal automation errors (`-1743`, `-1744`) so recovery
+    loops can fail fast instead of waiting out their retry schedule.
+    """
+    try:
+        if check_running and not is_running(run=run):
+            return False
+        reply = call(
+            READY_PROBE_SCRIPT,
+            (),
+            run,
+            timeout=READY_PROBE_CLIENT_TIMEOUT_SECONDS,
+        )
+    except CallFailed as error:
+        if error_number(error.reason) in FATAL_AUTOMATION_ERRORS:
+            raise
+        return False
+    except MusicCallError:
+        return False
+    return bool(reply.strip())
 
 
 def _count(script: str, run: Runner) -> int:

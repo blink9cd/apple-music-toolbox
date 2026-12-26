@@ -56,8 +56,9 @@ public struct MoreOnPage: View {
 }
 
 /// A fold-out: a disclosure row titled "3 more", or "3 more healthy" with a `noun`, that
-/// shows `content`'s rows under it while expanded and keeps the menu open. It starts folded
-/// each time the menu draws it afresh.
+/// shows `content`'s rows under it while expanded, scrolling past `MenuFit.foldHeight`, and
+/// keeps the menu open. It starts folded each time the menu draws it afresh. A section's own
+/// rows go in `CappedRows`, which draws this fold when it needs one.
 public struct FoldDisclosure<Content: View>: View {
   private let count: Int
   private let noun: String?
@@ -76,7 +77,7 @@ public struct FoldDisclosure<Content: View>: View {
       title: MenuWords.more(count, noun: noun), symbol: nil, disclosure: expanded,
       closes: false
     ) { expanded.toggle() }
-    if expanded { content }
+    if expanded { FoldScroll { content } }
   }
 }
 

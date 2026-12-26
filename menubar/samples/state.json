@@ -3,6 +3,7 @@
   "generated_at": "2026-12-13T16:00:00Z",
   "jobs": [
     {
+      "answered_at": "2026-12-13T16:00:00Z",
       "details": {
         "automation_asked_at": null,
         "automation_denied": false,
@@ -47,13 +48,18 @@
       "label": "local.listensmith.scrobbler",
       "last_activity_at": "2026-12-13T15:59:45Z",
       "log_path": "~/Library/Application Support/listensmith/scrobbler/logs/err.log",
+      "problems": [],
       "reasons": [],
       "schedule": null,
+      "slow": false,
       "summary": "Healthy: playing, queue empty",
       "title": "Scrobbler",
+      "unchecked": false,
+      "unchecked_topics": [],
       "verdict": "healthy"
     },
     {
+      "answered_at": "2026-12-13T15:52:00Z",
       "details": {
         "keep": 30,
         "latest_age_days": 0,
@@ -84,16 +90,21 @@
       "label": "local.music-curation-export.daily",
       "last_activity_at": "2026-12-13T07:00:12Z",
       "log_path": null,
+      "problems": [],
       "reasons": [],
       "schedule": {
         "hour": 7,
         "minute": 0
       },
+      "slow": true,
       "summary": "ok: latest snapshot 2026-12-13 (0d old, max 7d)",
       "title": "Curation Export",
+      "unchecked": false,
+      "unchecked_topics": [],
       "verdict": "healthy"
     },
     {
+      "answered_at": "2026-12-13T16:00:00Z",
       "details": {
         "checked_at": "2026-12-13T07:30:10Z",
         "max_backup_age_days": 7,
@@ -102,7 +113,7 @@
           "~/Music/Library"
         ],
         "recorded_exit_code": 1,
-        "recorded_line": "1 offloaded file detected"
+        "recorded_line": "1 offloaded file(s)"
       },
       "id": "backup_check",
       "installed": true,
@@ -110,22 +121,60 @@
       "label": "local.music-backup-check.daily",
       "last_activity_at": "2026-12-13T07:30:10Z",
       "log_path": null,
+      "problems": [
+        {
+          "cause": "offloaded: 1 offloaded file(s)",
+          "text": "1 offloaded file(s)",
+          "verdict": "attention"
+        }
+      ],
       "reasons": [
-        "1 offloaded file detected"
+        "1 offloaded file(s)"
       ],
       "schedule": {
         "hour": 7,
         "minute": 30
       },
-      "summary": "1 offloaded file detected",
+      "slow": false,
+      "summary": "1 offloaded file(s)",
       "title": "Backup Check",
+      "unchecked": false,
+      "unchecked_topics": [],
       "verdict": "attention"
+    },
+    {
+      "answered_at": "2026-12-13T16:00:00Z",
+      "details": {
+        "last_success_at": "2026-12-13T07:15:10Z",
+        "max_age_days": 7,
+        "pending_count": 0
+      },
+      "id": "play_count_baseline",
+      "installed": true,
+      "kind": "scheduled",
+      "label": "local.music-play-count-baseline.daily",
+      "last_activity_at": "2026-12-13T07:15:10Z",
+      "log_path": null,
+      "problems": [],
+      "reasons": [],
+      "schedule": {
+        "hour": 7,
+        "minute": 15
+      },
+      "slow": false,
+      "summary": "ok: last baseline submission 2026-12-13 (0d old, max 7d)",
+      "title": "Play Count Baseline",
+      "unchecked": false,
+      "unchecked_topics": [],
+      "verdict": "healthy"
     }
   ],
   "runner": {
+    "answered_at": "2026-12-13T16:00:00Z",
     "app_path": "~/Applications/Apple Music Toolbox Runner.app",
     "healthy": true,
     "installed": true,
+    "slow": false,
     "summary": "Runner signed and ready"
   }
 }

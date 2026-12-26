@@ -58,7 +58,7 @@ func builtInfo(_ play: OpenPlay) throws -> AdditionalInfo {
   #expect(metadata.artistName == "Velvet Marsh")
   #expect(metadata.trackName == "Paper Comet (Album Version)")
   #expect(metadata.releaseName == "Tin Harbor")
-  let item = metadata.additionalInfo
+  let item = try #require(metadata.additionalInfo)
   #expect(item.submissionClient == Layout.submissionClient)
   #expect(item.submissionClientVersion == Layout.version)
   #expect(item.mediaPlayer == "Music")
@@ -184,9 +184,10 @@ func builtInfo(_ play: OpenPlay) throws -> AdditionalInfo {
   #expect(metadata.artistName == "Notice Artist")
   #expect(metadata.trackName == "Notice Title")
   #expect(metadata.releaseName == "Notice Album")
-  #expect(metadata.additionalInfo.mediaPlayerVersion == nil)
-  #expect(metadata.additionalInfo.lsMediaType == nil)
-  #expect(metadata.additionalInfo.lsSource == nil)
+  let info = try #require(metadata.additionalInfo)
+  #expect(info.mediaPlayerVersion == nil)
+  #expect(info.lsMediaType == nil)
+  #expect(info.lsSource == nil)
 }
 
 @Test func aTrackWithoutAnArtistOrTitleBuildsNothing() {
@@ -240,7 +241,7 @@ func builtInfo(_ play: OpenPlay) throws -> AdditionalInfo {
   let record = try #require(
     RecordBuilder.nowPlaying(builtPlay(), state: .paused, positionMs: 97_250, at: base + 197.25))
   #expect(record.listenType == .playingNow)
-  let item = record.payload[0].trackMetadata.additionalInfo
+  let item = try #require(record.payload[0].trackMetadata.additionalInfo)
   #expect(item.lsState == .paused)
   #expect(item.lsPositionSeconds == 97.25)
   #expect(item.lsMeasuredAt == base + 197.25)
@@ -254,10 +255,10 @@ func builtInfo(_ play: OpenPlay) throws -> AdditionalInfo {
 @Test func aNowPlayingPositionIsHeldInsideTheContractRange() throws {
   let late = try #require(
     RecordBuilder.nowPlaying(builtPlay(), state: .playing, positionMs: Int.max, at: base))
-  #expect(late.payload[0].trackMetadata.additionalInfo.lsPositionSeconds == 2_073_600)
+  #expect(late.payload[0].trackMetadata.additionalInfo?.lsPositionSeconds == 2_073_600)
   let early = try #require(
     RecordBuilder.nowPlaying(builtPlay(), state: .playing, positionMs: -5, at: base))
-  #expect(early.payload[0].trackMetadata.additionalInfo.lsPositionSeconds == 0)
+  #expect(early.payload[0].trackMetadata.additionalInfo?.lsPositionSeconds == 0)
 }
 
 @Test func aNowPlayingItemOutsideTheContractBuildsNothing() {

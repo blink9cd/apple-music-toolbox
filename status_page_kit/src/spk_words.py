@@ -14,6 +14,7 @@ Import-only and private to status_page_kit, which re-exports every public name h
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, date, datetime, tzinfo
 from typing import Final
 
@@ -34,11 +35,18 @@ def or_dash(value: str | None) -> str:
     return DASH if value is None else value
 
 
+def _require_aware(when: datetime) -> datetime:
+    """Return *when* if timezone-aware, otherwise raise ``ValueError``."""
+    if when.tzinfo is None or when.utcoffset() is None:
+        raise ValueError("datetime must be timezone-aware")
+    return when
+
+
 def local_time(when: datetime | None, tz: tzinfo, today: date) -> str:
     """*when* in *tz*: "HH:MM" on *today*, "MM-DD HH:MM" otherwise, or "time unknown"."""
     if when is None:
         return TIME_UNKNOWN
-    local = when.astimezone(tz)
+    local = _require_aware(when).astimezone(tz)
     if local.date() == today:
         return local.strftime("%H:%M")
     return local.strftime("%m-%d %H:%M")
@@ -46,12 +54,12 @@ def local_time(when: datetime | None, tz: tzinfo, today: date) -> str:
 
 def full_time(when: datetime, tz: tzinfo) -> str:
     """*when* in *tz* as "YYYY-MM-DD HH:MM", for a page's build stamp."""
-    return when.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+    return _require_aware(when).astimezone(tz).strftime("%Y-%m-%d %H:%M")
 
 
 def age(seconds: float | None) -> str:
     """A duration in its largest readable unit: "40 s", "12 min", "3 h 5 min" or "2 d"."""
-    if seconds is None:
+    if seconds is None or not math.isfinite(seconds):
         return DASH
     whole = max(0, int(seconds))
     if whole < _MINUTE:
@@ -66,9 +74,13 @@ def age(seconds: float | None) -> str:
 
 def ago(seconds: float | None) -> str:
     """The age followed by "ago", or "age unknown" when the age is not known."""
-    return AGE_UNKNOWN if seconds is None else f"{age(seconds)} ago"
+    if seconds is None or not math.isfinite(seconds):
+        return AGE_UNKNOWN
+    return f"{age(seconds)} ago"
 
 
 def utc_text(moment: datetime | None) -> str | None:
     """A time as UTC ISO 8601, or None when it is unknown; the status files' one form."""
-    return None if moment is None else moment.astimezone(UTC).isoformat()
+    if moment is None:
+        return None
+    return _require_aware(moment).astimezone(UTC).isoformat()

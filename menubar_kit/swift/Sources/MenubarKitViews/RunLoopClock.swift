@@ -16,7 +16,9 @@ public final class RunLoopClock: MenubarClock {
   /// A clock on the main run loop.
   public init() {}
 
-  /// Seconds since boot: monotonic, so a wall-clock change never moves elapsed time.
+  /// Seconds the Mac has been awake since boot: monotonic, so a wall-clock change never
+  /// moves it, and stopped while the Mac sleeps. Apple's reference for `systemUptime` reads
+  /// "The amount of time the system has been awake since the last time it was restarted."
   public var now: Double { ProcessInfo.processInfo.systemUptime }
 
   /// Run `body` every `seconds` until canceled.

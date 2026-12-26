@@ -21,9 +21,13 @@ knows nothing about the store beyond the schema, and the store knows nothing abo
   `music_calls` seam.
 - **What it reads:** every track, and every field AppleScript gives for it; a track never
   played is written with a play count of 0, and the tracks are sorted by persistent ID.
-- **Where it writes:** `--output` is required, refused inside a git working tree or when it
-  exists already, and the file is written atomically, at mode 0600, and never over a file
-  that exists by then.
+- **Where it writes or submits:** `--output FILE` writes atomically at mode 0600 (refused
+  inside a git working tree or when the file exists already), or `--submit` POSTs changed
+  snapshots to `listensmith store` over loopback HTTP (`127.0.0.1`) with an offline
+  `pending/` spool.
+- **Daily schedule:** `--mode install` installs a LaunchAgent via `Apple Music Toolbox
+  Runner.app`, and `--mode status` reports schedule, snapshot freshness, backlog, and
+  runner health.
 - **The check:** every baseline is checked with `jsonschema` against the contract copy,
   which the toolbox's `contract` extra provides.
 
@@ -43,14 +47,46 @@ knows nothing about the store beyond the schema, and the store knows nothing abo
 ## Usage
 
 ```text
-play_count_baseline.py --output <file>
+play_count_baseline.py [--mode export] (--output FILE | --submit) [--if-running]
+play_count_baseline.py --mode install [--hour H] [--minute M] [--max-age-days D]
+play_count_baseline.py --mode uninstall [--remove-config]
+play_count_baseline.py --mode status [--format text|json]
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--output` | required | The baseline file to write. There is no default. Refused, exit `2` before Music is asked anything, when it exists already (a dangling link included), when its folder does not exist, or when it lies inside a git working tree. |
+| `--mode` | `export` | Operation mode: `export`, `install`, `uninstall`, or `status`. |
+| `--output FILE` | none | Baseline file to write (mode `0600`; `export` mode, mutually exclusive with `--submit`). Refused, exit `2`, when it exists already (a dangling link included), its folder does not exist, or it lies inside a git tree. |
+| `--submit` | off | Validate and POST changed snapshots (`tracks` SHA-256) to `http://127.0.0.1:<port>/1/submit-baseline` using `~/.config/listensmith/token` (`store_port` from `~/.config/listensmith/scrobbler.json`, default `47831`). Unchanged snapshots skip upload; unreachable/`5xx` responses spool offline. |
+| `--if-running` | off | In `export` mode, exit `0` cleanly when Music.app is not running. |
+| `--hour H` | `7` | Local hour (`0`–`23`) for `install` mode's daily LaunchAgent. |
+| `--minute M` | `15` | Local minute (`0`–`59`) for `install` mode's daily LaunchAgent. |
+| `--max-age-days D` | `7` | Maximum days since last successful submission before `status` flags attention. |
+| `--remove-config` | off | In `uninstall` mode, also remove the saved `config.json`. |
+| `--format` | `text` | Status output format (`text` or `json`) in `status` mode. |
 
-Loading it: `listensmith store import --path FILE`.
+Loading a file manually: `listensmith store import --path FILE`.
+
+### Daily LaunchAgent, offline spool, and runner activation
+
+- **Agent & state:** `--mode install` saves `config.json` (mode `0600`) and installs
+  `local.music-play-count-baseline.daily` running `--mode export --submit --if-running`
+  daily through `Apple Music Toolbox Runner.app`. State lives under
+  `~/Library/Application Support/apple_music_toolbox/play_count_baseline/`: `config.json`,
+  `state.json` (`last_hash`, `last_success_at`), and `pending/` (`0700` folder, `0600`
+  validated `.json` files).
+- **Offline `pending/` spool:** when the store is unreachable or returns `5xx`, `--submit`
+  spools the validated baseline under `pending/`. Each subsequent `--submit` drains
+  `pending/` oldest-first before sending a new snapshot, removing each file only on HTTP
+  `200` or `201`; `4xx` stops and exits `1` without deleting the spooled file.
+- **Runner allowlist activation:** add `"play_count_baseline/play_count_baseline.py"` to
+  the `"scripts"` array in `runner/allowlist.json` (if not already present), then run
+  `runner/runner.py install` before `play_count_baseline.py --mode install` so the signed
+  runner bundle includes it.
+- **Status (`--mode status`):** inspects `config.json`, `state.json` freshness, `pending/`
+  backlog, and `runner.py locate`. Exits `0` when healthy, `1` when attention is needed
+  (stale snapshot, pending backlog, never submitted, or runner mismatch), `2` when not
+  installed or config/pending is unreadable, and `75` if only runner lookup timed out.
 
 ## What a run does
 
@@ -118,9 +154,10 @@ given.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The baseline was written and read back valid. |
-| `1` | The library refused: it changed during the read, a batch or row could not be read, no track could be written, the document failed the schema, or the written file could not be confirmed. |
-| `2` | Could not start or write: not macOS, `--output` refused, the `contract` extra missing, Music.app not running, a Music.app call failed or timed out, or the file could not be written. |
+| `0` | Baseline written/submitted, skipped cleanly under `--if-running`, installed, uninstalled, or status healthy. |
+| `1` | Refused or needs attention: library changed, batch/row unreadable, schema or read-back failure, store `4xx` rejection, stale submission, pending backlog, or runner mismatch. |
+| `2` | Could not start or run: non-macOS, invalid options, `--output` refused, `contract` extra missing, Music.app not running, AppleScript error, missing config, or write/launchd error. |
+| `75` | `--mode status` only: runner lookup timed out and nothing else is wrong. |
 | `130` | Interrupted (Ctrl-C). Before the file is written, nothing is, and the line says `nothing written`; once it is, as the write finishes or during its read-back, the line says `--output was written but not confirmed`, and the file is left unconfirmed. |
 
 ## Tests

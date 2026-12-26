@@ -61,6 +61,14 @@ class IsIcloudPlaceholderTest(unittest.TestCase):
                 self.assertFalse(bs.is_icloud_placeholder(name))
 
 
+class PathIdTest(unittest.TestCase):
+    """``path_id`` tells one path from another without naming it."""
+
+    def test_it_is_a_short_digest_of_any_path(self) -> None:
+        self.assertEqual(bs.path_id(Path("a")), "ca978112ca1bbdca")
+        self.assertRegex(bs.path_id(Path("a\udcff.mp3")), r"\A[0-9a-f]{16}\Z")
+
+
 class ScanFolderTest(unittest.TestCase):
     """``scan_folder`` counts offloaded files, skips noise, and never opens files."""
 
@@ -111,6 +119,10 @@ class ScanFolderTest(unittest.TestCase):
                 dataless_count=1,
                 icloud_placeholder_count=1,
                 unreadable_entries=0,
+                offloaded_ids=tuple(
+                    sorted((bs.path_id(dataless), bs.path_id(placeholder)))
+                ),
+                unreadable_ids=(),
             ),
         )
 
@@ -139,6 +151,8 @@ class ScanFolderTest(unittest.TestCase):
                 dataless_count=0,
                 icloud_placeholder_count=0,
                 unreadable_entries=0,
+                offloaded_ids=(),
+                unreadable_ids=(),
             ),
         )
 
@@ -165,6 +179,8 @@ class ScanFolderTest(unittest.TestCase):
                 dataless_count=0,
                 icloud_placeholder_count=0,
                 unreadable_entries=1,
+                offloaded_ids=(),
+                unreadable_ids=(bs.path_id(broken),),
             ),
         )
 
@@ -194,6 +210,8 @@ class ScanFolderTest(unittest.TestCase):
                 dataless_count=0,
                 icloud_placeholder_count=0,
                 unreadable_entries=1,
+                offloaded_ids=(),
+                unreadable_ids=(bs.path_id(locked),),
             ),
         )
 

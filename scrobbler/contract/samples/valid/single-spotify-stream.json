@@ -1,0 +1,27 @@
+{
+  "listen_type": "single",
+  "payload": [
+    {
+      "listened_at": 1793000000,
+      "track_metadata": {
+        "artist_name": "Marigold Static",
+        "track_name": "Quiet Engines",
+        "release_name": "Night Transit",
+        "additional_info": {
+          "submission_client": "scrobbler",
+          "submission_client_version": "0.1.0",
+          "media_player": "Spotify",
+          "duration_ms": 214000,
+          "duration_played": 201,
+          "ls_source": "catalog",
+          "ls_media_type": "music",
+          "ls_play_id": "9e2d1c3b-5f6a-4b7c-8d9e-1f2a3b4c5d6e",
+          "ls_piece": 1,
+          "ls_catalog_provider": "spotify",
+          "ls_catalog_id": "spotify:track:0000000000000000000001",
+          "ls_artwork_url": "https://i.scdn.co/image/example01"
+        }
+      }
+    }
+  ]
+}

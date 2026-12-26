@@ -28,6 +28,8 @@ private let sample = """
   #expect(command.executable == "/bin/launchctl")
   #expect(command.arguments == ["print-disabled", "gui/4242"])
   #expect(command.timeoutSeconds == LaunchdOverrides.timeoutSeconds)
+  // A busy machine answers late, and a late answer is not a broken switch.
+  #expect(LaunchdOverrides.timeoutSeconds == 60)
 }
 
 @Test func eachEntryIsReadAndEveryOtherLineIsSkipped() {

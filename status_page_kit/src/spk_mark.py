@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Final, Literal, NamedTuple
 
 #: The warden tools whose heading marks this module draws.
-WardenTool = Literal["fuzzwarden", "proofwarden", "sourcewarden"]
+WardenTool = Literal["fuzzwarden", "markwarden", "proofwarden", "sourcewarden"]
 
 #: The grid's side: the SVG's viewBox, matching the warden icon and menu-bar mark grid.
 _GRID: Final = 24
@@ -61,6 +61,13 @@ _SIGNS: Final[Mapping[str, _Sign]] = MappingProxyType(
                 '<circle cx="14.2" cy="13.4" r="1.35" fill="currentColor"/>'
             ),
         ),
+        "markwarden": _Sign(
+            cut='<rect x="7.4" y="6.9" width="9.2" height="8.2" rx="0.8" fill="black"/>',
+            fill_back=(
+                '<rect x="12.0" y="7.6" width="3.9" height="3.4" fill="currentColor"/>'
+                '<rect x="8.1" y="11.0" width="3.9" height="3.4" fill="currentColor"/>'
+            ),
+        ),
         "proofwarden": _Sign(
             cut=_stroke("M8.4 7L8.4 15") + _stroke("M8.4 11L16.4 11"),
         ),
@@ -77,7 +84,7 @@ def warden_mark(tool: WardenTool) -> str:
 
     :raises ValueError: *tool* is not a supported ``WardenTool``.
     """
-    sign = _SIGNS.get(tool)
+    sign = _SIGNS.get(tool) if isinstance(tool, str) else None
     if sign is None:
         raise ValueError(f"unknown warden tool: {tool!r}")
     mask_id = f"warden-mark-{tool}"

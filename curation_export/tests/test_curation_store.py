@@ -259,6 +259,22 @@ class WriteDatedSnapshotTest(unittest.TestCase):
             loaded = json.loads(path2.read_text(encoding="utf-8"))
             self.assertEqual(loaded["exported_at"], "2026-12-12T19:00:00Z")
 
+    def test_validate_snapshot_bytes_rejects_deeply_nested_json(self) -> None:
+        with mock.patch.object(cs.json, "loads", side_effect=RecursionError("deep")):
+            self.assertFalse(cs.validate_snapshot_bytes(b"{}"))
+
+    def test_write_dated_snapshot_refuses_symlinked_output_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "real"
+            real.mkdir()
+            link = root / "link"
+            link.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(cs.StoreError):
+                cs.write_dated_snapshot(
+                    link, _sample_document(), on_date=date(2026, 12, 12), keep=5
+                )
+
     def test_refuses_negative_keep(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(cs.StoreError):

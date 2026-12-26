@@ -9,20 +9,22 @@ import unittest
 
 import _amt_fixtures as fx
 import amt_switch
+import launchd_agent
 
 SCROBBLER = "local.listensmith.scrobbler"
 CURATION = "local.music-curation-export.daily"
 BACKUP = "local.music-backup-check.daily"
+BASELINE = "local.music-play-count-baseline.daily"
 
 
 class SwitchJobTest(unittest.TestCase):
-    """Verify `switch_job` strictly allowlists the three toolbox job labels."""
+    """Verify `switch_job` strictly allowlists the four toolbox job labels."""
 
     def setUp(self) -> None:
         self.kit = fx.make_kit(self)
 
-    def test_switches_all_three_allowlisted_jobs_off_and_on(self) -> None:
-        for label in (SCROBBLER, CURATION, BACKUP):
+    def test_switches_all_four_allowlisted_jobs_off_and_on(self) -> None:
+        for label in (SCROBBLER, CURATION, BACKUP, BASELINE):
             with self.subTest(label=label):
                 self.kit.put_plist(label)
                 self.assertEqual(
@@ -38,7 +40,7 @@ class SwitchJobTest(unittest.TestCase):
                     0,
                 )
         out = self.kit.out.getvalue()
-        for label in (SCROBBLER, CURATION, BACKUP):
+        for label in (SCROBBLER, CURATION, BACKUP, BASELINE):
             self.assertIn(f"{amt_switch.SWITCH_TOOL}: switched off {label}", out)
             self.assertIn(f"{amt_switch.SWITCH_TOOL}: switched on {label}", out)
 
@@ -82,9 +84,9 @@ class KickstartJobTest(unittest.TestCase):
     def setUp(self) -> None:
         self.kit = fx.make_kit(self)
 
-    def test_kickstarts_curation_and_backup_with_30s_timeout(self) -> None:
+    def test_kickstarts_scheduled_jobs_with_launchd_agents_own_limit(self) -> None:
         uid = self.kit.host.launchctl.uid
-        for label in (CURATION, BACKUP):
+        for label in (CURATION, BACKUP, BASELINE):
             with self.subTest(label=label):
                 self.kit.put_plist(label)
                 code = amt_switch.kickstart_job(
@@ -96,13 +98,17 @@ class KickstartJobTest(unittest.TestCase):
             [
                 ["/bin/launchctl", "kickstart", f"gui/{uid}/{CURATION}"],
                 ["/bin/launchctl", "kickstart", f"gui/{uid}/{BACKUP}"],
+                ["/bin/launchctl", "kickstart", f"gui/{uid}/{BASELINE}"],
             ],
         )
-        self.assertEqual(self.kit.kickstart_timeouts, [30.0, 30.0])
+        self.assertEqual(
+            self.kit.kickstart_timeouts, [launchd_agent.LAUNCHCTL_TIMEOUT_S] * 3
+        )
         self.assertEqual(
             self.kit.out.getvalue(),
             f"{amt_switch.SWITCH_TOOL}: kickstarted {CURATION}\n"
-            f"{amt_switch.SWITCH_TOOL}: kickstarted {BACKUP}\n",
+            f"{amt_switch.SWITCH_TOOL}: kickstarted {BACKUP}\n"
+            f"{amt_switch.SWITCH_TOOL}: kickstarted {BASELINE}\n",
         )
 
     def test_refuses_scrobbler_label_without_touching_launchd(self) -> None:
@@ -143,11 +149,11 @@ class KickstartJobTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("exited 1", self.kit.out.getvalue())
 
-    def test_kickstart_timeout_returns_1(self) -> None:
+    def test_kickstart_timeout_returns_75(self) -> None:
         self.kit.put_plist(CURATION)
         self.kit.kickstart_answer = subprocess.TimeoutExpired(["/bin/launchctl"], 30.0)
         code = amt_switch.kickstart_job(self.kit.host, self.kit.layout, label=CURATION)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, launchd_agent.EXIT_TIMED_OUT)
         self.assertIn("timed out", self.kit.out.getvalue())
 
     def test_kickstart_oserror_returns_1(self) -> None:

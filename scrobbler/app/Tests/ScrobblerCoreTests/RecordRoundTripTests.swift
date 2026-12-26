@@ -57,9 +57,9 @@ private func schemaProperties(_ file: String, _ path: [String]) throws -> Set<St
 
 @Test func theMinimalRecordsDecode() throws {
   let listen = try RecordCoding.decode(ListenRecord.self, from: minimalListen())
-  #expect(listen.payload.first?.trackMetadata.additionalInfo.durationPlayed == 5)
+  #expect(listen.payload.first?.trackMetadata.additionalInfo?.durationPlayed == 5)
   let now = try RecordCoding.decode(NowPlayingRecord.self, from: minimalNowPlaying())
-  #expect(now.payload.first?.trackMetadata.additionalInfo.lsState == .playing)
+  #expect(now.payload.first?.trackMetadata.additionalInfo?.lsState == .playing)
 }
 
 @Test func anUndefinedPlainKeyIsKeptAndWrittenBack() throws {

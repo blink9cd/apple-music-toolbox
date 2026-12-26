@@ -209,4 +209,7 @@ def style_hash(style: str) -> str:
 
 def policy(style: str) -> str:
     """The whole content security policy of a page whose one style block is *style*."""
-    return f"default-src 'none'; style-src '{style_hash(style)}'"
+    return (
+        f"default-src 'none'; style-src '{style_hash(style)}'; "
+        "base-uri 'none'; form-action 'none'"
+    )

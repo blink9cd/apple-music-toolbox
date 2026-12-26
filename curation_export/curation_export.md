@@ -23,7 +23,9 @@ curation_export.py --mode {export,install,uninstall,status} [options]
 | --- | --- | --- |
 | `--mode` | `export` | Operation to run: `export`, `install`, `uninstall`, or `status`. |
 | `--output FILE` | none | Write one snapshot to `FILE` (`export` mode, no-clobber; mutually exclusive with `--output-dir`). Refused if it exists, is a symlink, lacks a parent directory, or lies inside a git working tree. |
+| `--format` | `text` | Output format for `status` mode: `text` (one line) or `json` (every problem, below). |
 | `--output-dir DIR` | none | Directory for dated `music-curation-YYYY-MM-DD.json` snapshots (`export` and `install` modes; refused inside a git working tree). |
+| `--use-config` | `false` | In `export` mode, read `--output-dir` and `--keep` from `config.json` (mutually exclusive with `--output` and `--output-dir`). |
 | `--if-running` | `false` | In `export` mode, print a one-line notice and exit `0` if Music.app is not running. |
 | `--keep N` | `30` | Newest dated snapshots retained in `--output-dir` (`0` disables pruning). |
 | `--hour H` | `7` | Local hour (`0`-`23`) for the daily LaunchAgent (`install` mode). |
@@ -82,7 +84,17 @@ therefore exported with `kind: "smart"`, `rules_exported: false`, and their curr
 | `0` | Exported and confirmed, skipped cleanly under `--if-running`, installed, uninstalled, or `status` healthy. |
 | `1` | Refused or needs attention: library count changed mid-run, short batch, unparsed row, failed read-back validation, missing or stale snapshot in `status`, or runner allowlist mismatch in `status`. |
 | `2` | Cannot start or run: non-macOS, invalid arguments, target inside a git tree, Music.app not running without `--if-running`, AppleScript failure or timeout, missing or unreadable config, or write/launchd error. |
+| `75` | `status` only: asking the runner app (`runner.py locate`) ran out of time, and nothing else is wrong. |
 | `130` | Interrupted (Ctrl-C). |
+
+`status` makes every check whatever the others find. Its line is the first problem that
+decides the exit code, `2` before `1`; `--format json` prints them all as one JSON object, in
+the shape of the scrobbler's `status --json`. Each of its `reasons` has a `cause`, a topic
+(`config`, `folder`, `runner`, or `snapshot`) and what names the fault, which stays the same
+while the fault lasts: an old snapshot is named by its date, not its age. `unchecked` lists the
+topics nothing was learned about, as `runner` when its lookup ran late. The Apple Music Toolbox
+tray keeps an acknowledged problem quiet by both. It sends no one to a terminal, so a runner to
+reinstall is worded in the JSON as reinstalling the Runner from the Toolbox app.
 
 Error messages from Music.app calls include only the stage, failure kind, and numeric
 AppleScript error code (when present); raw `osascript` stderr is never printed so track

@@ -27,7 +27,7 @@ import argparse
 import contextlib
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
@@ -213,6 +213,25 @@ def refuse_bad_report(
         parser.error(f"--report: {reason}")
 
 
+def refuse_output_lists(
+    parser: argparse.ArgumentParser,
+    targets: Sequence[tuple[str, Path | None]],
+    *,
+    whole_library: bool,
+) -> None:
+    """Exit 2 through *parser* when any explicit-mode output list cannot be written."""
+    for flag, target in targets:
+        if target is None:
+            continue
+        if whole_library:
+            parser.error(
+                f"{flag} lists explicit mode's files: not with --whole-library"
+            )
+        reason = refusal(target)
+        if reason is not None:
+            parser.error(f"{flag}: {reason}")
+
+
 def refuse_html_to_stdout(args: argparse.Namespace) -> str | None:
     """Why the options cannot run, when ``--format html`` names no ``--report``."""
     if args.format == FORMAT_HTML and args.report is None:
@@ -247,5 +266,37 @@ def deliver_report(
         write_atomically(report, text.encode("utf-8"))
     except OSError as error:
         notice(f"{prog}: cannot write the report {report}: {error.strerror or error}")
+        return False
+    return True
+
+
+def write_path_list(
+    target: Path,
+    paths: Sequence[Path],
+    *,
+    flag: str,
+    label: str,
+    notice: Callable[[str], None],
+) -> bool:
+    """Atomically write *paths* as LF-terminated bytes to *target*; False on failure.
+
+    Re-checks `refusal` at write time. Any path holding a linefeed is noticed and
+    skipped instead of corrupting the list format.
+    """
+    reason = refusal(target)
+    if reason is not None:
+        notice(f"{flag}: {reason}")
+        return False
+    lines: list[bytes] = []
+    for path in paths:
+        raw = os.fsencode(path)
+        if b"\n" in raw:
+            notice(f"{flag}: {path}: holds a linefeed, so it is not written")
+            continue
+        lines.append(raw + b"\n")
+    try:
+        write_atomically(target, b"".join(lines))
+    except OSError as error:
+        notice(f"{flag}: cannot write the {label} {target}: {error.strerror or error}")
         return False
     return True

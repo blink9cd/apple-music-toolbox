@@ -51,6 +51,7 @@ from _app_fixtures import (  # noqa: E402 - import follows the sys.path bootstra
     done,
     make_host_kit,
 )
+import scrob_bundle  # noqa: E402 - on sys.path once scrobbler is imported
 import scrob_host  # noqa: E402 - on sys.path once scrobbler is imported
 import scrob_layout  # noqa: E402 - on sys.path once scrobbler is imported
 
@@ -120,6 +121,16 @@ class Kit(HostKit):
             json.dumps(document), encoding="utf-8", newline="\n"
         )
 
+    def refuse(self, count: int) -> None:
+        """Put `count` invented records, with their findings, in the refused folder."""
+        self.paths.refused_dir.mkdir(parents=True, exist_ok=True)
+        for number in range(count):
+            for suffix in (".why.json", ".json"):
+                name = f"170000000{number}{suffix}"
+                (self.paths.refused_dir / name).write_text(
+                    "{}", encoding="utf-8", newline="\n"
+                )
+
     def install_app(self) -> None:
         """Put an installed app bundle and the agent's plist in place, agent loaded."""
         executable = self.paths.app_bundle / "Contents" / "MacOS" / "scrobbler"
@@ -140,6 +151,12 @@ def make_kit(test: unittest.TestCase) -> Kit:
     layout = scrob_layout.load_layout()
     base = make_host_kit(
         test, script="scrobbler/scrobbler.py", product=layout.executable
+    )
+    # Signing refuses an entitlements file that is missing, so the checkout holds the
+    # committed one beside the entry script.
+    base.host.script.parent.mkdir(parents=True, exist_ok=True)
+    (base.host.script.parent / scrob_bundle.ENTITLEMENTS_FILENAME).write_bytes(
+        (_TOOL_ROOT / scrob_bundle.ENTITLEMENTS_FILENAME).read_bytes()
     )
     shared = {
         field.name: getattr(base, field.name) for field in dataclasses.fields(base)

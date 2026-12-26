@@ -1,5 +1,8 @@
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 /// Runs the play engine against Music, the queue, the sender and the state files.
 ///
@@ -177,8 +180,9 @@ import os
       owedPosition = true
       return askPermission()
     }
+    let startedAt = clock()
     switch bridge.readPosition() {
-    case .success(let read): feed(.position(read, at: clock()))
+    case .success(let read): feed(.position(read, at: startedAt))
     case .failure(.musicNotRunning): feed(.musicQuit(at: clock()))
     case .failure(.automationDenied):
       permission = .denied
@@ -197,6 +201,10 @@ import os
     }
     switch bridge.readSnapshot() {
     case .success(let snapshot): feed(.snapshot(snapshot, at: clock()))
+    case .failure(.automationDenied):
+      permission = .denied
+      owedSnapshot = persistentID
+      feed(.automation(allowed: false, at: clock()))
     case .failure(.timedOut):
       owedSnapshot = persistentID
       readTimedOut()
@@ -358,7 +366,7 @@ import os
   /// when the play closes, or another opens whose own record could not be built, the
   /// copy names a play that is no longer open.
   private func save(_ play: OpenPlay?) {
-    if play?.playID != nowPlaying?.payload.first?.trackMetadata.additionalInfo.lsPlayID {
+    if play?.playID != nowPlaying?.payload.first?.trackMetadata.additionalInfo?.lsPlayID {
       nowPlaying = nil
     }
     do {
@@ -379,20 +387,4 @@ import os
   private func startDrain() {
     pendingDrain = Task { [drainer] in _ = await drainer.drain() }
   }
-}
-
-/// Where the coordinator stands on the system's permission to script Music.
-private enum Permission {
-  /// Not asked yet, or not since Music was last gone or a read timed out: asking may
-  /// raise the prompt.
-  case unknown
-  /// The last request failed, which came without a prompt; asked again at the next
-  /// notice or poll.
-  case unsettled
-  /// A request is in flight; it may be waiting on the user.
-  case asking
-  /// Reads may run.
-  case granted
-  /// The system refused; asked again at the next notice or poll.
-  case denied
 }

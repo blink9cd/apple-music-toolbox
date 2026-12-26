@@ -12,7 +12,9 @@ public enum SelfCheck {
       SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess,
       let code
     else { return false }
-    let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures)
+    let flags = SecCSFlags(
+      rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode
+    )
     return SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
   }
 }

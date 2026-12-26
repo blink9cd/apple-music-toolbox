@@ -24,6 +24,7 @@ sys.path[:0] = [str(_HERE), str(_HERE.parent / "src")]
 import curation_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_map as cm  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_schedule as sched  # noqa: E402 - import follows the sys.path bootstrap above
+import curation_status  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_store as store  # noqa: E402 - import follows the sys.path bootstrap above
 import launchd_agent  # noqa: E402 - curation_schedule puts utilities on sys.path
 
@@ -145,9 +146,9 @@ def _uninstall(
 
 def _status(
     config_path: Path, *, check_runner: Callable[[], str | None] = lambda: None
-) -> sched.StatusResult:
+) -> curation_status.StatusResult:
     """Invoke `evaluate_status` on `_TODAY`."""
-    return sched.evaluate_status(
+    return curation_status.evaluate_status(
         config_path=config_path, today=_TODAY, check_runner=check_runner
     )
 
@@ -280,8 +281,8 @@ class LocateRunnerTest(unittest.TestCase):
             )
             self.assertEqual(found, runner_exe)
             expected_argv = [
-                str(python_exe), str(runner_script), "locate",
-                "--python", str(python_exe), "--script", str(script_path),
+                str(python_exe), str(runner_script), "locate", "--python",
+                str(python_exe), "--script", str(script_path), "--codesign-timeout", "50",
             ]  # fmt: skip
             self.assertEqual(seen, [expected_argv])
 
@@ -332,8 +333,7 @@ class InstallAndUninstallScheduleTest(unittest.TestCase):
             expected_cmd = [
                 str(root / "Runner"), "--python", str(root / "python"),
                 "--script", str(root / "curation_export.py"), "--",
-                "--mode", "export", "--output-dir", str(output_dir),
-                "--keep", "21", "--if-running",
+                "--mode", "export", "--use-config", "--if-running",
             ]  # fmt: skip
             self.assertEqual(plist["ProgramArguments"], expected_cmd)
             self.assertEqual(plist["StartCalendarInterval"], {"Hour": 8, "Minute": 15})
@@ -434,7 +434,6 @@ class EvaluateStatusTest(unittest.TestCase):
             missing_cfg = _status(root / "absent.json")
             self.assertEqual(missing_cfg.exit_code, 2)
             self.assertLess(len(missing_cfg.line), 200)
-
             config_path = root / "config.json"
             sched.save_config(config_path, sched.ScheduleConfig(root / "missing_dir"))
             self.assertEqual(_status(config_path).exit_code, 2)

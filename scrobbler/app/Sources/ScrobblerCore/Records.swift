@@ -78,7 +78,7 @@ public struct Listen: SubmissionItem {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     listenedAt = try container.decode(Int.self, forKey: .listenedAt)
     trackMetadata = try container.decode(TrackMetadata.self, forKey: .trackMetadata)
-    try trackMetadata.additionalInfo.refuseKeys(
+    try trackMetadata.additionalInfo?.refuseKeys(
       AdditionalInfo.nowPlayingOnlyKeys, at: decoder.codingPath)
   }
 }
@@ -104,7 +104,11 @@ public struct NowPlayingItem: SubmissionItem {
     try OpenCodingKey.refuseKeys(of: decoder, outside: CodingKeys.self)
     let container = try decoder.container(keyedBy: CodingKeys.self)
     trackMetadata = try container.decode(TrackMetadata.self, forKey: .trackMetadata)
-    try trackMetadata.additionalInfo.refuseKeys(
+    guard let additionalInfo = trackMetadata.additionalInfo else {
+      throw OpenCodingKey.refusal(
+        "playing_now requires additional_info", at: decoder.codingPath)
+    }
+    try additionalInfo.refuseKeys(
       AdditionalInfo.listenOnlyKeys, at: decoder.codingPath)
   }
 }
@@ -117,8 +121,8 @@ public struct TrackMetadata: Codable, Equatable, Sendable {
   public var trackName: String
   /// The album, when the track has one.
   public var releaseName: String?
-  /// Everything else known about the track and the play.
-  public var additionalInfo: AdditionalInfo
+  /// Everything else known about the track and the play, when present.
+  public var additionalInfo: AdditionalInfo?
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case artistName = "artist_name"
@@ -130,7 +134,7 @@ public struct TrackMetadata: Codable, Equatable, Sendable {
   /// The track `trackName` by `artistName`, on `releaseName` when given.
   public init(
     artistName: String, trackName: String, releaseName: String? = nil,
-    additionalInfo: AdditionalInfo
+    additionalInfo: AdditionalInfo? = nil
   ) {
     self.artistName = artistName
     self.trackName = trackName
@@ -138,15 +142,17 @@ public struct TrackMetadata: Codable, Equatable, Sendable {
     self.additionalInfo = additionalInfo
   }
 
-  /// Decode the track, refusing an undefined key and a null album.
+  /// Decode the track, refusing an undefined key and a null album or info.
   public init(from decoder: any Decoder) throws {
     try OpenCodingKey.refuseKeys(of: decoder, outside: CodingKeys.self)
-    try OpenCodingKey.refuseNulls(of: decoder, among: [CodingKeys.releaseName.stringValue])
+    try OpenCodingKey.refuseNulls(
+      of: decoder,
+      among: [CodingKeys.releaseName.stringValue, CodingKeys.additionalInfo.stringValue])
     let container = try decoder.container(keyedBy: CodingKeys.self)
     artistName = try container.decode(String.self, forKey: .artistName)
     trackName = try container.decode(String.self, forKey: .trackName)
     releaseName = try container.decodeIfPresent(String.self, forKey: .releaseName)
-    additionalInfo = try container.decode(AdditionalInfo.self, forKey: .additionalInfo)
+    additionalInfo = try container.decodeIfPresent(AdditionalInfo.self, forKey: .additionalInfo)
   }
 }
 

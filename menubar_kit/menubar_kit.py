@@ -29,7 +29,7 @@ sys.path.insert(0, str(SRC_DIR))
 import mk_libs  # noqa: E402 - after the bootstrap above
 
 #: The shared libraries the kit's modules import directly.
-LIBRARIES: Final = ("atomic_write", "launchd_agent", "signed_app")
+LIBRARIES: Final = ("atomic_write", "launchd_agent", "signed_app", "status_report")
 
 mk_libs.install(SRC_DIR / "mk_libs.py", LIBRARIES)
 import signed_app  # noqa: E402, F401 - puts signed_app's src/ and its libraries on sys.path

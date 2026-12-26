@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _scrob_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_status  # noqa: E402 - on sys.path once _scrob_fixtures is imported
+import scrob_status_file  # noqa: E402 - on sys.path once _scrob_fixtures is imported
 
 if sys.platform == "win32":
     # POSIX only, as the scrobbler is; also lets the win32 type-check skip os.mkfifo.
@@ -124,6 +125,7 @@ class AgentAndAppTest(StatusCase):
 
     def test_cannot_judge_outranks_needs_attention(self) -> None:
         self.kit.launchd.unknown.add(self.kit.layout.launchd_label)
+        self.kit.refuse(2)
         self.kit.write_status(automation_denied=True, refused_count=2)
         report = self.report()
         self.assertEqual(
@@ -236,14 +238,6 @@ class StatusFileTest(StatusCase):
         self.kit.write_status(automation_denied=True)
         self.assert_one_reason(_ATTENTION, "Automation")
 
-    def test_refused_plays_need_attention(self) -> None:
-        self.kit.write_status(refused_count=2)
-        self.assert_one_reason(_ATTENTION, "2 plays", "refused")
-
-    def test_one_refused_play_is_singular(self) -> None:
-        self.kit.write_status(refused_count=1)
-        self.assert_one_reason(_ATTENTION, "1 play ")
-
     def test_a_send_error_that_needs_a_person_needs_attention(self) -> None:
         for error in (
             "token refused",
@@ -314,7 +308,7 @@ class HostileStatusFileTest(StatusCase):
     def test_nesting_too_deep_for_the_parser_is_not_json(self) -> None:
         # How deep the parser follows depends on the interpreter, so the seam stands in.
         with mock.patch.object(
-            scrob_status.json, "loads", side_effect=RecursionError("invented")
+            scrob_status_file.json, "loads", side_effect=RecursionError("invented")
         ):
             self.assert_one_line_reason("not JSON")
 
@@ -325,7 +319,7 @@ class HostileStatusFileTest(StatusCase):
 
     def test_a_read_that_fails_is_refused(self) -> None:
         with mock.patch.object(
-            scrob_status.os, "read", side_effect=OSError("invented")
+            scrob_status_file.os, "read", side_effect=OSError("invented")
         ):
             self.assert_one_line_reason("cannot be read", "OSError")
 
@@ -421,6 +415,7 @@ class SessionCheckTest(StatusCase):
         self.assertEqual(self.kit.tools.calls, [])
 
     def test_each_reason_is_one_line_with_the_home_redacted(self) -> None:
+        self.kit.refuse(3)
         self.kit.write_status(refused_count=3)
         (line,) = self.lines()
         self.assertTrue(line.startswith("Listensmith Scrobbler: needs attention -- "))

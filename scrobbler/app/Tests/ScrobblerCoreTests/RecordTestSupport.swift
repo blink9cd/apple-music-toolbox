@@ -39,8 +39,8 @@ enum DecodedRecord {
   /// Every item's `additional_info`.
   var infos: [AdditionalInfo] {
     switch self {
-    case .listen(let record): record.payload.map(\.trackMetadata.additionalInfo)
-    case .nowPlaying(let record): record.payload.map(\.trackMetadata.additionalInfo)
+    case .listen(let record): record.payload.compactMap(\.trackMetadata.additionalInfo)
+    case .nowPlaying(let record): record.payload.compactMap(\.trackMetadata.additionalInfo)
     }
   }
 

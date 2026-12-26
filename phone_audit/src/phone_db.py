@@ -22,6 +22,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,11 +188,21 @@ def rows_of(records: Iterable[Sequence[object]]) -> PhoneRows:
     return PhoneRows(tuple(rows), outside)
 
 
+#: Wall-clock cap for SQLite integrity check + row read on an untrusted phone DB.
+_QUERY_TIMEOUT_SECONDS = 30.0
+#: SQLite VM instructions between progress-handler deadline checks.
+_PROGRESS_STEPS = 10_000
+
+
 def read_rows(path: Path) -> PhoneRows:
     """Open *path* read-only, check its integrity, and read its rows."""
     uri = f"{path.as_uri()}?mode=ro"
+    deadline = time.monotonic() + _QUERY_TIMEOUT_SECONDS
     try:
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
+            connection.set_progress_handler(
+                lambda: 1 if time.monotonic() > deadline else 0, _PROGRESS_STEPS
+            )
             # Defense in depth for an externally sourced SQLite database: disable
             # trusted_schema and enforce query_only before running any query.
             connection.execute("PRAGMA trusted_schema = OFF")

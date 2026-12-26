@@ -34,8 +34,9 @@ final class NoTimer: Cancellable {
 /// Clock whose repeating timer can be triggered manually by tests.
 @MainActor
 final class ManualClock: MenubarClock {
-  var now: Double { 0 }
+  var now: Double = 0
   private var callbacks: [@MainActor () -> Void] = []
+  private var waiting: [(timer: NoTimer, body: @MainActor () -> Void)] = []
 
   func repeating(every seconds: Double, _ body: @escaping @MainActor () -> Void)
     -> any Cancellable
@@ -45,7 +46,18 @@ final class ManualClock: MenubarClock {
   }
 
   func once(after seconds: Double, _ body: @escaping @MainActor () -> Void) -> any Cancellable {
-    NoTimer()
+    let timer = NoTimer()
+    waiting.append((timer, body))
+    return timer
+  }
+
+  /// Fire every one-shot timer set so far and not canceled; how many there were.
+  @discardableResult
+  func fireOnce() -> Int {
+    let due = waiting.filter { !$0.timer.canceled }
+    waiting = []
+    for timer in due { timer.body() }
+    return due.count
   }
 
   func fireRepeating() {
@@ -53,14 +65,24 @@ final class ManualClock: MenubarClock {
   }
 }
 
-/// Recorder for opened paths and quit calls.
+/// Acknowledgments kept in memory, through the form a real store keeps.
+@MainActor
+final class MemoryAcknowledgments: AcknowledgmentStore {
+  private var kept = Acknowledgments().stored
+  func load() -> Acknowledgments { Acknowledgments(stored: kept) }
+  func save(_ acknowledgments: Acknowledgments) { kept = acknowledgments.stored }
+}
+
+/// Recorder for opened paths, URLs, and quit calls.
 @MainActor
 final class HostRecorder {
   var openedPaths: [String] = []
+  var openedURLs: [URL] = []
   var quitCount = 0
 }
 
 let testUID: UInt32 = 4242
+/// The wall clock every harness reads: 2026-12-13T16:00:00Z.
 let fixedNow = Date(timeIntervalSince1970: 1_797_177_600)  // 2026-12-13T16:00:00Z
 let testVersion = "0.1.0"
 
@@ -106,12 +128,15 @@ struct StateHarness {
   let runner: ScriptedRunner
   let clock: ManualClock
   let recorder: HostRecorder
+  let acknowledgments: MemoryAcknowledgments
 }
 
 @MainActor
 func makeState(
   _ scratch: borrowing Scratch,
-  settings: Result<ToolboxSettings, SettingsProblem>
+  settings: Result<ToolboxSettings, SettingsProblem>,
+  acknowledgments: MemoryAcknowledgments = MemoryAcknowledgments(),
+  repairFallback: @escaping @MainActor () -> ToolboxSettings? = { nil }
 ) -> StateHarness {
   let runner = ScriptedRunner()
   let clock = ManualClock()
@@ -122,12 +147,17 @@ func makeState(
     uid: testUID,
     today: { fixedNow },
     version: testVersion,
+    acknowledgments: acknowledgments,
     openPath: { recorder.openedPaths.append($0) },
-    quit: { recorder.quitCount += 1 })
+    openURL: { recorder.openedURLs.append($0) },
+    quit: { recorder.quitCount += 1 },
+    repairFallback: repairFallback)
   let state = AppState(
     settings: settings,
     fallbackDataDir: scratch.folder.path,
     fallbackScrobblerLog: scratch.scrobblerLogPath,
     seams: seams)
-  return StateHarness(state: state, runner: runner, clock: clock, recorder: recorder)
+  return StateHarness(
+    state: state, runner: runner, clock: clock, recorder: recorder,
+    acknowledgments: acknowledgments)
 }

@@ -102,12 +102,21 @@ class RecordTest(SignerCase):
         self.kit.paths.signer_record.mkdir(parents=True)
         self.assertEqual(
             self.refusal(),
-            f"the app's recorded signer cannot be read (IsADirectoryError); "
-            f"{self.again()}",
+            f"the app's recorded signer cannot be read (ReadRefused); {self.again()}",
+        )
+
+    def test_an_oversized_record_past_read_cap_is_refused(self) -> None:
+        self.kit.paths.data_dir.mkdir(parents=True)
+        self.kit.paths.signer_record.write_bytes(
+            b"x" * (run_signer.MAX_RECORD_BYTES + 1) + b"\n"
+        )
+        self.assertEqual(
+            self.refusal(),
+            f"the app's recorded signer cannot be read (ReadRefused); {self.again()}",
         )
 
     def test_a_malformed_record_is_refused(self) -> None:
-        over = b"x" * (run_signer.MAX_RECORD_BYTES + 1) + b"\n"
+        over = b"x" * run_signer.MAX_RECORD_BYTES + b"\n"
         cases = {
             "empty": b"",
             "blank": b"\n",
@@ -191,6 +200,14 @@ class InstallRecordTest(SignerCase):
             self.kit.paths.signer_record.read_text(encoding="utf-8"),
             "the earlier requirement\n",
         )
+
+    def test_recorded_signer_refuses_symlink(self) -> None:
+        real = self.kit.paths.data_dir / "real-signer"
+        real.parent.mkdir(parents=True, exist_ok=True)
+        real.write_text(f"{fx.FAKE_REQUIREMENT}\n", encoding="utf-8", newline="\n")
+        self.kit.paths.signer_record.symlink_to(real)
+        with self.assertRaises(run_signer.Refused):
+            run_signer.recorded_signer(self.kit.host, self.kit.paths)
 
     def test_a_display_with_no_requirement_fails_the_install(self) -> None:
         self.kit.tools.display_output = ""
@@ -317,8 +334,7 @@ class CheckTest(SignerCase):
         self.kit.paths.signer_record.unlink()
         self.kit.paths.signer_record.mkdir()
         reason = (
-            f"the app's recorded signer cannot be read (IsADirectoryError); "
-            f"{self.again()}"
+            f"the app's recorded signer cannot be read (ReadRefused); {self.again()}"
         )
         self.assert_status_attention(reason)
         self.kit.out.truncate(0)

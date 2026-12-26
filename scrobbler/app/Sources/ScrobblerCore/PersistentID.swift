@@ -14,14 +14,35 @@ public enum PersistentID {
     if let text = value as? String {
       return normalize(text: text)
     }
-    // A Bool bridges to NSNumber too, but a flag is never an ID, and neither is a
-    // floating-point number such as 1.5.
-    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-      !CFNumberIsFloatType(number)
-    else {
+    #if os(macOS)
+      // A Bool bridges to NSNumber too, but a flag is never an ID, and neither is a
+      // floating-point number such as 1.5.
+      guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+        !CFNumberIsFloatType(number)
+      else {
+        return nil
+      }
+      return padded(String(UInt64(bitPattern: number.int64Value), radix: 16, uppercase: true))
+    #else
+      if let number = value as? NSNumber {
+        let objCType = String(cString: number.objCType)
+        guard objCType != "B", objCType != "c", objCType != "f", objCType != "d" else {
+          return nil
+        }
+        return padded(String(UInt64(bitPattern: number.int64Value), radix: 16, uppercase: true))
+      }
+      if value is Bool || value is Float || value is Double { return nil }
+      if let signed = value as? Int64 {
+        return padded(String(UInt64(bitPattern: signed), radix: 16, uppercase: true))
+      }
+      if let signed = value as? Int {
+        return padded(String(UInt64(bitPattern: Int64(signed)), radix: 16, uppercase: true))
+      }
+      if let unsigned = value as? UInt64 {
+        return padded(String(unsigned, radix: 16, uppercase: true))
+      }
       return nil
-    }
-    return padded(String(UInt64(bitPattern: number.int64Value), radix: 16, uppercase: true))
+    #endif
   }
 
   /// The text form: ASCII hex only, since `Character.isHexDigit` also admits fullwidth digits.

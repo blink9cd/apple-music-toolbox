@@ -12,10 +12,10 @@ and a `python` that is the project's own environment, or any Python 3.12 or late
   an ASCII hyphen, and the two print alike.
 - `outside/` holds one file the fake Music has a track for, outside `library/`, so it is
   tallied rather than listed.
-- `fake_bin/osascript` is the fake. Put first on `PATH`, it answers the tool's three read-only
-  scripts (is Music running, how many tracks, list them) from nine invented tracks that
-  point into this folder: six of the library's files, one missing file (`02 Second
-  Placeholder.mp3`), one shared track with no file but a cloud copy, and the file in
+- `fake_bin/osascript` is the fake. Injected through `library_audit.Wiring.run`, it answers
+  the tool's three read-only scripts (is Music running, how many tracks, list them) from nine
+  invented tracks that point into this folder: six of the library's files, one missing file
+  (`02 Second Placeholder.mp3`), one shared track with no file but a cloud copy, and the file in
   `outside/`. Two of its tracks carry a sync finding: Music.app lists a size of 4096 bytes
   for the quartet's zero-byte first file, and the duo's track 2 is unchecked. Every other
   track is checked and lists no size.
@@ -45,14 +45,14 @@ placeholder filled in.
 
 ## Run it
 
-**Start it from this `samples/` folder.** The command puts `$PWD/fake_bin` first on
-`PATH`, and only from here is that the fake's folder; from anywhere else the real
-`osascript` would be found instead. So each line first tests that `fake_bin/osascript` is
-here: from another folder the first line says so and the second runs nothing.
+**Start it from this `samples/` folder.** Because `music_calls` invokes `/usr/bin/osascript`
+directly in production, the command injects `$PWD/fake_bin/osascript` through
+`library_audit.Wiring.run`. Each line first checks that `fake_bin/osascript` is here: from
+another folder the first line says so and the second runs nothing.
 
 ```bash
 test -x fake_bin/osascript || echo "run this from the samples folder: fake_bin/osascript is not here" >&2
-test -x fake_bin/osascript && PATH="$PWD/fake_bin:$PATH" python ../library_audit.py --library library
+test -x fake_bin/osascript && python -c 'import dataclasses, pathlib, sys; sys.path.insert(0, ".."); import library_audit, bounded_run; fake = str(pathlib.Path("fake_bin/osascript").resolve()); w = library_audit.real_wiring(); run = lambda a, t: bounded_run.run_bounded([fake, *a[1:]] if a and a[0] == "/usr/bin/osascript" else a, timeout=t); sys.exit(library_audit.main(["--library", "library"], wiring=dataclasses.replace(w, run=run)))'
 ```
 
 ```text
@@ -96,7 +96,7 @@ refuses a folder inside a git working tree, so the page goes to the temporary fo
 than beside these files:
 
 ```bash
-test -x fake_bin/osascript && PATH="$PWD/fake_bin:$PATH" python ../library_audit.py --library library --format html --report "${TMPDIR:-/tmp}/library_audit_sample.html"
+test -x fake_bin/osascript && python -c 'import dataclasses, pathlib, sys; sys.path.insert(0, ".."); import library_audit, bounded_run; fake = str(pathlib.Path("fake_bin/osascript").resolve()); w = library_audit.real_wiring(); run = lambda a, t: bounded_run.run_bounded([fake, *a[1:]] if a and a[0] == "/usr/bin/osascript" else a, timeout=t); sys.exit(library_audit.main(["--library", "library", "--format", "html", "--report", sys.argv[1]], wiring=dataclasses.replace(w, run=run)))' "${TMPDIR:-/tmp}/library_audit_sample.html"
 ```
 
 Nothing is printed to stdout, and the exit code is again `1`. Open the file in a browser: a

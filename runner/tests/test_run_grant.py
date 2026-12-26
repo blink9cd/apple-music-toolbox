@@ -115,7 +115,7 @@ class ReadResultTest(GrantCase):
 
     def write(self, text: str) -> None:
         """Write `text` as the result file."""
-        self.kit.paths.grant_result.parent.mkdir(parents=True)
+        self.kit.paths.grant_result.parent.mkdir(parents=True, exist_ok=True)
         self.kit.paths.grant_result.write_text(text, encoding="utf-8", newline="\n")
 
     def test_no_file_is_no_result_yet(self) -> None:
@@ -139,7 +139,7 @@ class ReadResultTest(GrantCase):
         result = self.read()
         assert result is not None
         self.assertEqual(result.outcome, "error")
-        self.assertIn("IsADirectoryError", result.detail)
+        self.assertIn("ReadRefused", result.detail)
 
     def test_a_deeply_nested_document_is_an_error_not_a_crash(self) -> None:
         # The regression: json's recursion limit raised RecursionError, which the
@@ -164,16 +164,53 @@ class ReadResultTest(GrantCase):
             )
 
     def test_an_oversized_file_is_an_error_and_never_read_whole(self) -> None:
-        self.write(" " * run_grant.MAX_RESULT_BYTES + "{}")
-        self.assertEqual(
-            self.read(),
-            run_grant.GrantResult("error", "the result file is too large"),
-        )
+        for payload in (
+            " " * (run_grant.MAX_RESULT_BYTES + 1),
+            " " * run_grant.MAX_RESULT_BYTES + "{}",
+        ):
+            with self.subTest(size=len(payload)):
+                self.write(payload)
+                self.assertEqual(
+                    self.read(),
+                    run_grant.GrantResult("error", "the result file is too large"),
+                )
 
     def test_a_file_at_the_bound_is_read(self) -> None:
         document = '{"outcome": "granted", "detail": "playing"}'
         self.write(document.ljust(run_grant.MAX_RESULT_BYTES))
         self.assertEqual(self.read(), run_grant.GrantResult("granted", "playing"))
+
+    def test_a_symlink_at_the_path_is_an_error(self) -> None:
+        real = self.kit.home / "real-result.json"
+        real.write_text(
+            '{"outcome": "granted", "detail": "ok"}', encoding="utf-8", newline="\n"
+        )
+        self.kit.paths.grant_result.parent.mkdir(parents=True, exist_ok=True)
+        self.kit.paths.grant_result.symlink_to(real)
+        result = self.read()
+        assert result is not None
+        self.assertEqual(result.outcome, "error")
+
+    def test_read_refused_on_small_file_or_lstat_oserror_is_an_error(self) -> None:
+        self.write('{"outcome": "granted", "detail": "ok"}')
+        with mock.patch.object(
+            run_grant.atomic_write,
+            "read_bytes_nofollow",
+            side_effect=run_grant.atomic_write.ReadRefused("refused"),
+        ):
+            self.assertEqual(
+                self.read(),
+                run_grant.GrantResult(
+                    "error", "the result file cannot be read (ReadRefused)"
+                ),
+            )
+            with mock.patch.object(Path, "lstat", side_effect=OSError("gone")):
+                self.assertEqual(
+                    self.read(),
+                    run_grant.GrantResult(
+                        "error", "the result file cannot be read (ReadRefused)"
+                    ),
+                )
 
     def test_any_other_shape_is_an_error(self) -> None:
         for text in (
@@ -208,7 +245,7 @@ class RunCheckTest(GrantCase):
         self.kit.launchd.on_bootstrap = started
         self.assertEqual(self.check(), run_grant.GrantResult("granted", "paused"))
         self.assertEqual(seen, [self.plist()])
-        self.assertEqual(self.kit.log, ["bootout", "bootstrap", "bootout"])
+        self.assertEqual(self.kit.log, ["bootout", "enable", "bootstrap", "bootout"])
         self.assertFalse(self.kit.paths.grant_plist.exists())
         self.assertEqual(self.kit.launchd.loaded, set())
 
@@ -268,7 +305,7 @@ class RunCheckTest(GrantCase):
         self.kit.launchd.on_bootstrap = lambda: self.kit.launchd.unknown.add(label)
         with self.assertRaises(launchd_agent.LaunchdError):
             self.check()
-        self.assertEqual(self.kit.log, ["bootout", "bootstrap", "bootout"])
+        self.assertEqual(self.kit.log, ["bootout", "enable", "bootstrap", "bootout"])
         self.assertEqual(self.kit.launchd.loaded, set())
         self.assertTrue(self.kit.paths.grant_plist.exists())
 
@@ -297,7 +334,7 @@ class RunCheckTest(GrantCase):
                 self.assertEqual(loaded_at_wait, [True])
                 self.assertFalse(kit.paths.grant_plist.exists())
                 self.assertEqual(kit.launchd.loaded, set())
-                self.assertEqual(kit.log, ["bootout", "bootstrap", "bootout"])
+                self.assertEqual(kit.log, ["bootout", "enable", "bootstrap", "bootout"])
 
     def test_a_result_a_leftover_agent_writes_as_it_stops_is_not_this_check_s(
         self,

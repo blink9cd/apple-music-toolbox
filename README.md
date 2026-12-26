@@ -11,8 +11,11 @@ signed Swift apps, each with a Python command line that builds, signs, and insta
 the same Mac, `runner`, a small app that launchd starts in front of a Python tool you
 schedule, so that macOS lists the tool's permission to control Music under one stable
 name instead of under the Python interpreter's, and `menubar`, a menu-bar tray app with a
-script-free four-tab in-app status window covering `scrobbler`, `curation_export`,
-`backup_check`, and `runner`.
+five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and
+`Doctor`) and a script-free five-tab HTML status report (`status.html`) covering
+`scrobbler`, `curation_export`, `backup_check`, `play_count_baseline`, and `runner`.
+
+![Apple Music Toolbox five-tab macOS window showing the Overview tab](docs/toolbox-window.webp)
 
 The scrobbler and `play_count_baseline` pair with listensmith, a listen store that is not
 yet published. The record contract they write ships here, as the copy under
@@ -37,7 +40,7 @@ One folder per tool or shared library, each carrying its own code, companion doc
 | `scrobbler/` | listensmith's Music.app adapter: a SwiftPM package under `scrobbler/app/` that watches what Music.app plays, queues each play as a listensmith record, and sends the queue to the listensmith store and relay on `127.0.0.1`, plus `scrobbler.py`, which builds, signs, installs, uninstalls, and reports on it through a LaunchAgent. It never controls playback, never launches Music.app, and sends nothing beyond the loopback address. `scrobbler/contract/` is a checked copy of the listensmith contract it writes to. macOS 14 or newer. See `scrobbler/scrobbler.md`. |
 | `signed_app/` | The library of the generic steps behind the three signed apps: the release `swift build`, the `.app` bundle and its Info.plist, the signing identity read from a setting outside the checkout, codesign's sign and strict verify, private folders, and the bundle swap. The scrobbler, the runner, and the menu-bar tray build, sign, and install through it. No CLI, never run directly; see `signed_app/signed_app.md`. |
 | `runner/` | Apple Music Toolbox Runner: a SwiftPM package under `runner/app/` that builds a small signed app, plus `runner.py`, which builds, signs, installs, uninstalls, and reports on it. A LaunchAgent names the app in front of a Python script; the app checks its own signature, starts only the interpreter and the scripts in the allowlist sealed into its bundle, and exits with the script's status, so macOS charges the script's Music.app automation to the app. `runner/allowlist.json` ships naming only the app's own permission check: add your scheduled scripts to it before installing. macOS 14 or newer, and a git clone of this repository. See `runner/runner.md`. |
-| `menubar/` | Apple Music Toolbox menu-bar tray: a SwiftPM package under `menubar/app/` that builds `Apple Music Toolbox.app`, plus `menubar.py`, which builds, signs, installs, uninstalls, refreshes `state.json` and four-tab `status.html`, switches jobs, kickstarts scheduled jobs, and reports status. Monitors `scrobbler`, `curation_export`, `backup_check`, and `runner` from one menu-bar icon and an in-app status window. macOS 14 or newer. See `menubar/menubar.md`. |
+| `menubar/` | Apple Music Toolbox menu-bar tray: a SwiftPM package under `menubar/app/` that builds `Apple Music Toolbox.app`, plus `menubar.py`, which builds, signs, installs, uninstalls, refreshes `state.json` and five-tab `status.html`, switches jobs, kickstarts scheduled jobs, manages configs, runs workflows and doctor checks, manages component lifecycles, and reports status. Monitors `scrobbler`, `curation_export`, `backup_check`, `play_count_baseline`, and `runner` from one menu-bar icon, a five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and `Doctor`), and a script-free five-tab HTML report. macOS 14 or newer. See `menubar/menubar.md`. |
 | `phone_audit/` | `phone_audit.py` finds the tracks a Finder-synced iPhone lists with no file behind them, and the ones whose file is not the size the phone's database expects, read-only. It reads the phone over USB through Homebrew's `afcclient`, allowlisted to reads, copies the music database twice, compares the copies, and never uses Music.app. Proven on macOS. A CLI; see `phone_audit/phone_audit.md`. |
 
 Each folder's `<name>.md` records why it works the way it does: the option reference, the exit

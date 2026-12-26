@@ -1,8 +1,11 @@
 import Foundation
 import Testing
-import os
 
 @testable import ScrobblerCore
+
+#if canImport(os)
+  import os
+#endif
 
 // Every track value in these tests is invented. Times are seconds after `base`, a moment
 // inside the contract's listened_at range, so a closed play builds a record.
@@ -86,7 +89,7 @@ func steadyReads(from start: Double, firstMs: Int, count: Int, id: String = trac
 
 /// A listen record's only item's info.
 func info(_ record: ListenRecord) -> AdditionalInfo {
-  record.payload[0].trackMetadata.additionalInfo
+  record.payload[0].trackMetadata.additionalInfo ?? AdditionalInfo()
 }
 
 /// Each effect as a short line, so a sequence reads as the table does.
@@ -105,7 +108,7 @@ func label(_ effect: EngineEffect) -> String {
     return "enqueue \(item.lsPersistentID ?? "-") heard \(item.durationPlayed ?? -1) "
       + "piece \(item.lsPiece ?? -1)"
   case .nowPlaying(let record):
-    let item = record.payload[0].trackMetadata.additionalInfo
+    let item = record.payload[0].trackMetadata.additionalInfo ?? AdditionalInfo()
     let millis = Int(((item.lsPositionSeconds ?? -1) * 1_000).rounded())
     return "now \(item.lsState?.rawValue ?? "-") \(millis)"
   case .saveOpenPlay(let play): return play == nil ? "save nothing" : "save"

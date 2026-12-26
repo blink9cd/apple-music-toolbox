@@ -84,7 +84,7 @@ Each refusal and failure is one `ERROR:` line on standard error.
 runner.py build --out DIR [--sign]
 runner.py install
 runner.py uninstall
-runner.py status
+runner.py status [--format {text,json}]
 runner.py locate --python PATH --script PATH
 ```
 
@@ -100,8 +100,10 @@ runner.py locate --python PATH --script PATH
 | --- | --- | --- | --- | --- |
 | `--out DIR` | `build` | yes | none | Folder to assemble the bundle in; it must not already hold one |
 | `--sign` | `build` | no | off | Sign the bundle with the configured identity, then verify it |
+| `--format {text,json}` | `status` | no | `text` | Print human-readable lines or one format-1 JSON object |
 | `--python PATH` | `locate` | yes | none | The interpreter the job runs under, exactly as the job will pass it |
 | `--script PATH` | `locate` | yes | none | The script the job runs, exactly as the job will pass it |
+| `--codesign-timeout SECONDS` | `locate` | no | `60.0` | How long codesign may take; set it below your own bound on `locate`, so the allowlist is still checked |
 
 ## Exit codes
 
@@ -111,13 +113,13 @@ or the signature fails its check, the line `ERROR: codesign sign failed (exit N)
 `codesign verify`) is followed by what codesign wrote, on as many lines as it took, with
 the signing identity redacted.
 
-| Command | `0` | `1` | `2` |
-| --- | --- | --- | --- |
-| `build` | Built | The build, the signature or its check failed | Refused: no signing setting, a bad allowlist, no git checkout, a bundle already in `--out` |
-| `install` | Installed, and the app may control Music | A step failed, or the grant check did not end in a grant | Refused: a linked worktree, no git checkout, no signing setting, a bad allowlist |
-| `uninstall` | Removed, or nothing was installed | launchd or the file system failed | Refused: an untrusted layout file |
-| `status` | Installed and trusted, with no earlier copy left in the data folder | The signer was never recorded or its record is unreadable or malformed, the signature fails, another identity signed the app, codesign cannot run, the allowlist is unreadable, or an earlier copy remains in the data folder | Not installed |
-| `locate` | The path was printed | Not used, short of a file-system failure | Not installed, the signer record is missing, unreadable or malformed, codesign cannot run, the signature does not verify, another identity signed the app, the allowlist is unreadable, or a path is not in the allowlist |
+| Command | `0` | `1` | `2` | `75` |
+| --- | --- | --- | --- | --- |
+| `build` | Built | The build, the signature or its check failed | Refused: no signing setting, a bad allowlist, no git checkout, a bundle already in `--out` | Never |
+| `install` | Installed, and the app may control Music | A step failed, or the grant check did not end in a grant | Refused: a linked worktree, no git checkout, no signing setting, a bad allowlist | Never |
+| `uninstall` | Removed, or nothing was installed | launchd or the file system failed | Refused: an untrusted layout file | Never |
+| `status` | Installed and trusted, with no earlier copy left in the data folder | The signer was never recorded or its record is unreadable or malformed, the signature fails, another identity signed the app, codesign cannot run, the allowlist is unreadable, or an earlier copy remains in the data folder | Not installed | codesign ran out of time, and nothing else is wrong |
+| `locate` | The path was printed | Not used, short of a file-system failure | Not installed, the signer record is missing, unreadable or malformed, codesign cannot run, the signature does not verify, another identity signed the app, the allowlist is unreadable, or a path is not in the allowlist | codesign ran out of time, and the allowlist refuses nothing |
 
 An untrusted `layout.json` is exit `2` from every command.
 
@@ -242,12 +244,13 @@ executable run directly, which raises no prompt:
   swapped bundle carries a swapped executable, which controls its own check, so a signer
   check inside the bundle would prove nothing; the guard belongs outside it, in
   `status` and `locate`.
-- **The variables the child keeps still choose some code.** Whoever starts the app
-  still sets `HOME` and `PATH` (see *The child's environment*): a `PATH` folder ahead of
-  the system's decides which `git` a job runs, and the git configuration under `HOME`
-  can name programs git starts. The environment list drops what points the interpreter
-  or the loader at other code, not everything a job then reads. The allowlist names the
-  interpreter and the script that start, not what they then load.
+- **The variables the child keeps still choose some code.** `PATH` is pinned to
+  `/usr/bin:/bin:/usr/sbin:/sbin` (see *The child's environment*), so caller `PATH` entries
+  cannot substitute executables such as `git` or `osascript`. Whoever starts the app still
+  sets `HOME`, however, and the git configuration under `HOME` can name programs git starts.
+  The environment list drops what points the interpreter or the loader at other code, not
+  everything a job then reads. The allowlist names the interpreter and the script that
+  start, not what they then load.
 - **The script's arguments are not checked.** Everything after `--` is handed to the
   script as it came. The allowlist names which script runs, not what it is asked to do.
 - **The build's scratch folder outlives the build.** `build` and `install` compile in
@@ -317,11 +320,11 @@ What `install` does, in order:
 - Once the grant check succeeds, it checks for an earlier copy left in the data folder
   from before the move into `~/Applications`. If that copy carries the runner's bundle
   identifier and no LaunchAgent plist names a program inside it (and every agent plist
-  is readable), `install` unregisters and removes it. Because `auto_publish`'s agent
-  bakes the runner's executable path, the first `install` after the move normally keeps
-  the earlier copy and prints a `NOTE:` naming that agent; once `auto_publish` is
-  reinstalled to point at `~/Applications`, a second `install` of the runner (as
-  `status` also advises) retires the earlier copy.
+  is readable), `install` unregisters and removes it. Because a scheduled job's LaunchAgent
+  may bake the runner's executable path into its plist, the first `install` after the move
+  normally keeps the earlier copy and prints a `NOTE:` naming that agent; once each such job
+  is reinstalled to point at `~/Applications`, a second `install` of the runner (as `status`
+  also advises) retires the earlier copy.
 
 Run `install` again after any change to the app, to `allowlist.json`, to the
 interpreter's path, or to where the checkout lives. The app has no launchd agent of its
@@ -357,12 +360,15 @@ and never left to a scheduled run.
 
 ## Status
 
-`status` prints one verdict line, then its reasons:
+`status` prints one verdict line, then its reasons (or with `--format json`, one format-1
+JSON object whose `reasons` list carries plain GUI wording and stable `cause` strings,
+plus `unchecked` topics):
 
 | Verdict | Exit | When |
 | --- | --- | --- |
 | `HEALTHY` | `0` | The bundle is in `~/Applications`, its signature verifies as the identity it was installed with, its allowlist can be read, and no earlier copy remains in the data folder. The lines below name the app, the interpreter and each script it may start |
 | `NEEDS ATTENTION` | `1` | The signer was never recorded, or its record cannot be read or is malformed; another identity signed the app; the signature fails `codesign --verify --strict`; codesign could not run; the allowlist is missing or malformed; or an earlier copy remains in the data folder. One line per reason says which |
+| `TIMED OUT` | `75` | codesign was still running at its bound, and nothing else is wrong: a busy Mac, not a damaged app |
 | `NOT INSTALLED` | `2` | There is no bundle at `~/Applications/Apple Music Toolbox Runner.app` |
 
 Both `status` and `locate` read the signer record first, then run
@@ -376,7 +382,11 @@ other nonzero exit is a signature that does not verify. A record that holds some
 codesign cannot parse also exits `1`, and so reads as a signature that does not verify;
 either way the answer is to run `install` again. Neither the record nor codesign's
 output is ever printed: both name the signing certificate. `locate` says the same
-things as one `ERROR:` line and exit `2`.
+things as one `ERROR:` line and exit `2`, and a codesign that ran out of time as one
+`ERROR:` line and exit `75`. A late codesign hides nothing the allowlist can say at once:
+both still read it then, only to refuse, so an unusable list, or a path not in it, keeps
+exit `1` from `status` and `2` from `locate`. A caller that bounds `locate` itself passes
+`--codesign-timeout` below that bound, to leave room for the allowlist check.
 
 Neither asks whether the bundle carries the hardened runtime. Its designated
 requirement is the same with or without it, so an app installed before the runtime was
@@ -421,8 +431,8 @@ ProgramArguments = [<path locate printed>, --python, <interpreter>, --script, <s
 ```
 
 `locate` answers for those two paths only: exit `0` means the installed app will start
-them, and any other exit means the job's installer should stop and say that the runner
-must be installed first. The path is the installed bundle's, so a job installed before
+them, exit `75` that codesign ran out of time, so ask again, and any other exit means the
+job's installer should stop and say that the runner must be installed first. The path is the installed bundle's, so a job installed before
 the bundle moved needs installing again.
 
 ## Files

@@ -67,6 +67,13 @@ _WATCH_PATH_PARTS: Final = (
         "curation_export",
         "config.json",
     ),
+    (
+        "Library",
+        "Application Support",
+        "apple_music_toolbox",
+        "play_count_baseline",
+        "state.json",
+    ),
 )
 #: Added to any error raised after the old app was stopped.
 STOPPED_NOTE: Final = "the Apple Music Toolbox tray is stopped until the next login or a re-run of install"

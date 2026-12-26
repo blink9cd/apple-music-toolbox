@@ -5,45 +5,49 @@
 // Excluded from coverage as a real-host seam: it wires files, processes, run-loop timers, and
 // launchd overrides together. Pure logic lives in ToolboxCore; wiring is driven by
 // ToolboxLiveSmokeTests over a scripted runner and temporary directory.
+import AppKit
 import Foundation
 import MenubarKitCore
 import MenubarKitViews
 import ToolboxCore
 
-/// Reads one small regular file without following symlinks and under an explicit byte cap.
-enum LocalFileReader {
-  static let notRegularFile = "not a regular file"
-  private static let chunkSize = 64 * 1024
-
-  static func read(_ path: String, limit: Int) -> FileRead {
-    let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
-    guard descriptor >= 0 else {
-      return errno == ENOENT ? .missing : .failed(reason(errno))
-    }
-    defer { close(descriptor) }
-    var info = stat()
-    guard fstat(descriptor, &info) == 0 else { return .failed(reason(errno)) }
-    guard info.st_mode & S_IFMT == S_IFREG else { return .failed(notRegularFile) }
-    guard info.st_size <= limit else { return .tooLarge }
-    return readAll(descriptor, limit: limit)
-  }
-
-  private static func readAll(_ descriptor: Int32, limit: Int) -> FileRead {
-    var kept = Data()
-    var buffer = [UInt8](repeating: 0, count: chunkSize)
-    while true {
-      let count = Darwin.read(descriptor, &buffer, buffer.count)
-      if count < 0, errno == EINTR { continue }
-      guard count >= 0 else { return .failed(reason(errno)) }
-      guard count > 0 else { return .data(kept) }
-      kept.append(contentsOf: buffer[0..<count])
-      if kept.count > limit { return .tooLarge }
-    }
-  }
-
-  private static func reason(_ code: Int32) -> String {
-    String(cString: strerror(code))
-  }
+/// Interactive window state grouped cleanly off the menu-bar properties.
+public struct InteractiveState {
+  public var selectedTab: ToolboxTab = .overview
+  var refusedEntries: [RefusedEntry] = []
+  var setAsideEntries: [RefusedEntry] = []
+  var refusedDir = ""
+  var refusedLoading = false
+  var refusedError: String?
+  var refusedMessage: String?
+  var retryingEntries: Set<String> = []
+  /// Whether plays are being set aside or put back.
+  var movingRefused = false
+  /// How many plays are set aside.
+  var setAsideCount = 0
+  /// The folder they are in, or nil until a list named it.
+  var setAsideDir: String?
+  var backupConfig = BackupCheckConfig()
+  var backupConfigExists = false
+  var curationConfig = CurationExportConfig()
+  var curationConfigExists = false
+  var baselineConfig = PlayCountBaselineConfig()
+  var baselineConfigExists = false
+  var scrobblerConfig = ScrobblerPortConfig()
+  var scrobblerConfigExists = false
+  var configLoading = false
+  var configSaving = false
+  var configError: String?
+  var configMessage: String?
+  var runningWorkflow: WorkflowKind?
+  var workflowResults: [WorkflowKind: WorkflowResult] = [:]
+  var workflowErrors: [WorkflowKind: String] = [:]
+  var doctorReport: DoctorReport?
+  var doctorLoading = false
+  var doctorError: String?
+  var lifecycleBusy = false
+  var lifecycleMessage: String?
+  var lifecycleError: String?
 }
 
 /// Host seams injected into `AppState` so tests never spawn real processes or quit the test host.
@@ -53,8 +57,35 @@ struct AppSeams {
   let uid: UInt32
   let today: @MainActor () -> Date
   let version: String
+  let acknowledgments: any AcknowledgmentStore
   let openPath: @MainActor (String) -> Void
+  let openURL: @MainActor (URL) -> Void
   let quit: @MainActor () -> Void
+  let repairFallback: @MainActor () -> ToolboxSettings?
+
+  init(
+    runner: any CommandRunner,
+    clock: any MenubarClock,
+    uid: UInt32,
+    today: @escaping @MainActor () -> Date,
+    version: String,
+    acknowledgments: any AcknowledgmentStore,
+    openPath: @escaping @MainActor (String) -> Void,
+    openURL: @escaping @MainActor (URL) -> Void,
+    quit: @escaping @MainActor () -> Void,
+    repairFallback: @escaping @MainActor () -> ToolboxSettings? = { nil }
+  ) {
+    self.runner = runner
+    self.clock = clock
+    self.uid = uid
+    self.today = today
+    self.version = version
+    self.acknowledgments = acknowledgments
+    self.openPath = openPath
+    self.openURL = openURL
+    self.quit = quit
+    self.repairFallback = repairFallback
+  }
 }
 
 /// Observable menu-bar state driving `MenuView` and `BarLabelImage`.
@@ -71,21 +102,29 @@ public final class AppState: ObservableObject {
   static func switchKey(_ label: String) -> String { "switch:\(label)" }
 
   /// Derived menu model redrawn on every state, switch, or clock change.
-  @Published private(set) var menu: ToolboxCore.Menu
+  @Published var menu: ToolboxCore.Menu
   /// Whether `menubar.py --mode refresh` is currently running.
   @Published private(set) var refreshing = false
-  /// Last `Refresh Now` failure line, cleared on the next attempt.
-  @Published private(set) var refreshFailure: String?
+  /// Last `Refresh Now` failure line, kept until a refresh answers: a slow one proves nothing.
+  @Published var refreshFailure: String?
+  /// Whether the last refresh was only slow, so the last state still stands.
+  @Published var refreshWasSlow = false
   /// Last `Open Status Window` refresh failure line, cleared on the next attempt.
-  @Published private(set) var openStatusFailure: String?
+  @Published var openStatusFailure: String?
   /// Whether the Settings disclosure is expanded.
   @Published var settingsOpen = false
   /// Action or switch identifiers whose command or read-back is currently running.
-  @Published private(set) var pending: Set<String> = []
+  @Published var pending: Set<String> = []
   /// Failure lines keyed by job label or switch identifier.
-  @Published private(set) var failures: [String: String] = [:]
+  @Published var failures: [String: String] = [:]
   /// Last-read launchd disabled override table.
-  @Published private(set) var disabled: [String: Bool] = [:]
+  @Published var disabled: [String: Bool] = [:]
+  /// `state.json` as last read, with how each answer in it stands.
+  @Published private(set) var standing: StateStanding
+  /// `not_installed` job identifiers hidden by the user.
+  @Published var hiddenUninstalled: Set<String> = []
+  /// Interactive five-tab window state.
+  @Published public var panel = InteractiveState()
 
   /// Parsed `settings.json` or the problem preventing it from loading.
   let settings: Result<ToolboxSettings, SettingsProblem>
@@ -98,10 +137,23 @@ public final class AppState: ObservableObject {
   /// Upstream files watched alongside `state.json`.
   let watchPaths: [String]
 
-  private let seams: AppSeams
+  let seams: AppSeams
   private var watches: [FileWatch] = []
   private var tick: (any Cancellable)?
   private var openStatusAfterRefresh = false
+  /// Counts how long each probe, and the state file itself, has gone without an answer.
+  private var stateWatch = StateWatch()
+  /// Whether the last refresh that answered failed.
+  var refreshFailed = false
+  /// Whether a run ended while a refresh was under way, which may have read its files too
+  /// early.
+  private var refreshAgain = false
+  /// Repair fallback resolved once at init so SwiftUI renders never do disk I/O or mutate `PATH`.
+  private let cachedRepairFallback: ToolboxSettings?
+  /// What the user has acknowledged, as the store keeps it.
+  var acknowledgments: Acknowledgments
+  /// The next question to launchd about each run being followed, by the job's label.
+  var runTimers: [String: any Cancellable] = [:]
 
   /// Create state from parsed settings and injected seams, building the initial menu.
   init(
@@ -113,6 +165,7 @@ public final class AppState: ObservableObject {
     self.settings = settings
     self.seams = seams
     let loadedSettings = try? settings.get()
+    cachedRepairFallback = loadedSettings == nil ? seams.repairFallback() : nil
     stateFilePath =
       loadedSettings?.stateFile
       ?? (fallbackDataDir as NSString).appendingPathComponent("state.json")
@@ -121,20 +174,29 @@ public final class AppState: ObservableObject {
       ?? (fallbackDataDir as NSString).appendingPathComponent("status.html")
     scrobblerLogPath = loadedSettings?.scrobblerLog ?? fallbackScrobblerLog
     watchPaths = loadedSettings?.watchPaths ?? []
-    menu = Self.buildMenu(
-      stateFilePath: stateFilePath,
-      disabled: [:],
-      refreshing: false,
-      canRunCommands: loadedSettings != nil,
-      seams: seams)
+    let first = stateWatch.read(Self.load(stateFilePath), at: seams.clock.now)
+    standing = first
+    acknowledgments = seams.acknowledgments.load()
+    // What the first read clears is dropped by the first `reload`, once launchd has said
+    // which jobs are off.
+    var input = Self.input(
+      standing: first, disabled: [:], refresh: (isRunning: false, failed: false),
+      canRunCommands: loadedSettings != nil, seams: seams)
+    input.acknowledgments = acknowledgments
+    menu = MenuModel.build(input)
   }
 
   /// Create and start the live application state reading from the user's home directory.
   public static func live() -> AppState {
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let settingsPath = home.appendingPathComponent(ToolboxSettings.settingsRelativePath).path
-    let settings = ToolboxSettings.read(
-      LocalFileReader.read(settingsPath, limit: ToolboxSettings.sizeLimit))
+    let settings = loadLiveSettings(home: home)
+    // Resolve fallback once before `start()` so any `PATH` update runs before background threads.
+    let startupRepairFallback: ToolboxSettings?
+    if case .failure = settings {
+      startupRepairFallback = loadRepairFallbackSettings(home: home)
+    } else {
+      startupRepairFallback = nil
+    }
     let fallbackDataDir = home.appendingPathComponent(ToolboxSettings.defaultDataDirRelativePath)
       .path
     let fallbackScrobblerLog = home.appendingPathComponent(
@@ -146,8 +208,11 @@ public final class AppState: ObservableObject {
       uid: getuid(),
       today: { Date() },
       version: bundleVersion(),
+      acknowledgments: UserDefaultsAcknowledgmentStore(defaults: .standard),
       openPath: { MenuActions.open($0) },
-      quit: { MenuActions.quit() })
+      openURL: { NSWorkspace.shared.open($0) },
+      quit: { MenuActions.quit() },
+      repairFallback: { startupRepairFallback })
     let state = AppState(
       settings: settings,
       fallbackDataDir: fallbackDataDir,
@@ -180,7 +245,9 @@ public final class AppState: ObservableObject {
     tick = seams.clock.repeating(every: Self.tickSeconds) { [weak self] in
       guard let self else { return }
       self.reload()
-      if self.menu.isStale || !FileManager.default.fileExists(atPath: self.stateFilePath) {
+      // Collecting runs on its own short interval, not on staleness: a probe asked only once
+      // an hour would be overdue at its first slow answer.
+      if self.standing.snapshot?.isRefreshDue(now: self.seams.today()) ?? true {
         self.refreshNow()
       }
     }
@@ -194,6 +261,8 @@ public final class AppState: ObservableObject {
     watches = []
     tick?.cancel()
     tick = nil
+    for timer in runTimers.values { timer.cancel() }
+    runTimers = [:]
   }
 
   /// Called when the user opens the menu: reload local state, refresh launchd overrides, and
@@ -204,14 +273,16 @@ public final class AppState: ObservableObject {
     refreshNow()
   }
 
-  /// Re-read `state.json` and rebuild `menu`.
+  /// Re-read `state.json`, drop the acknowledgments it clears, and rebuild `menu`.
   func reload() {
-    menu = Self.buildMenu(
-      stateFilePath: stateFilePath,
-      disabled: disabled,
-      refreshing: refreshing,
-      canRunCommands: loaded != nil,
-      seams: seams)
+    standing = stateWatch.read(Self.load(stateFilePath), at: seams.clock.now)
+    let input = menuInput
+    seams.acknowledgments.update(&acknowledgments) { $0.reconcile(with: input) }
+    rebuildMenu()
+  }
+
+  private static func load(_ path: String) -> StateLoad<ToolboxState> {
+    ToolboxState.read(LocalFileReader.read(path, limit: ToolboxState.sizeLimit))
   }
 
   /// Menu-bar dot/count state.
@@ -222,6 +293,14 @@ public final class AppState: ObservableObject {
 
   /// Whether commands and switches can execute.
   var canRunCommands: Bool { loaded != nil }
+
+  /// Settings usable to invoke `--mode repair-settings`, even when `settings.json` failed to load.
+  var repairCommandSettings: ToolboxSettings? {
+    loaded ?? cachedRepairFallback
+  }
+
+  /// Whether `Repair settings.json` can invoke `--mode repair-settings`.
+  var canRepairSettings: Bool { repairCommandSettings != nil }
 
   /// Whether the scrobbler error log currently exists on disk.
   var canOpenScrobblerLog: Bool { FileManager.default.fileExists(atPath: scrobblerLogPath) }
@@ -234,7 +313,7 @@ public final class AppState: ObservableObject {
   /// Whether Start at login is switched on per launchd overrides.
   var loginOn: Bool { LaunchdOverrides.isOn(Self.loginID, in: disabled) }
 
-  private var loaded: ToolboxSettings? { try? settings.get() }
+  var loaded: ToolboxSettings? { try? settings.get() }
 
   /// Open `status.html` in the in-app window, running `refresh` first if the file is absent.
   func openStatusWindow() {
@@ -263,103 +342,40 @@ public final class AppState: ObservableObject {
     runRefresh()
   }
 
+  /// Collect a run's result: now, or once the refresh under way has ended.
+  func refreshAfterRun() {
+    refreshAgain = refreshing
+    runRefresh()
+  }
+
   private func runRefresh() {
     guard let loaded, !refreshing else { return }
     refreshing = true
-    refreshFailure = nil
     reload()
     seams.runner.run(ToolboxCommands.refresh(loaded)) { [weak self] outcome in
       guard let self else { return }
       let shouldOpen = openStatusAfterRefresh
       openStatusAfterRefresh = false
       refreshing = false
-      let failure = ToolboxCommands.commandFailure(for: outcome)
+      refreshWasSlow = ToolboxCommands.wasSlow(outcome)
+      let failure =
+        refreshWasSlow ? nil : ToolboxCommands.commandFailure(for: outcome)
+      // A slow refresh says nothing about an earlier failure, which stays on show.
+      if !refreshWasSlow {
+        refreshFailed = failure != nil
+        refreshFailure = shouldOpen ? nil : failure
+      }
       if shouldOpen {
-        openStatusFailure = failure
-      } else {
-        refreshFailure = failure
+        openStatusFailure = refreshWasSlow ? ToolboxCommands.pageNotReadyNote : failure
       }
       reload()
-      if shouldOpen, failure == nil {
+      if shouldOpen, openStatusFailure == nil {
         seams.openPath(statusHTMLPath)
       }
-    }
-  }
-
-  /// Run an installed scheduled job immediately via `menubar.py --mode kickstart`.
-  func kickstart(label: String) {
-    let key = Self.kickstartKey(label)
-    guard let loaded, !pending.contains(key) else { return }
-    pending.insert(key)
-    failures[key] = nil
-    seams.runner.run(ToolboxCommands.kickstart(loaded, label: label)) { [weak self] outcome in
-      guard let self else { return }
-      pending.remove(key)
-      failures[key] = ToolboxCommands.commandFailure(for: outcome)
-      reload()
-    }
-  }
-
-  /// Refresh launchd override state via `launchctl print-disabled`.
-  func refreshSwitches(then finished: (@MainActor () -> Void)? = nil) {
-    seams.runner.run(ToolboxCommands.printDisabled(uid: seams.uid)) { [weak self] outcome in
-      if case .exited(code: 0, output: let output, errorTail: _) = outcome {
-        self?.disabled = LaunchdOverrides.parse(output)
-        self?.reload()
+      if refreshAgain {
+        refreshAgain = false
+        runRefresh()
       }
-      finished?()
     }
-  }
-
-  /// Switch a job's LaunchAgent on or off.
-  func setAgent(label: String, on turnOn: Bool) {
-    let key = Self.switchKey(label)
-    guard let loaded, !pending.contains(key) else { return }
-    performSwitch(key, ToolboxCommands.switchAgent(loaded, label: label, on: turnOn)) {}
-  }
-
-  /// Switch Start at login on or off, quitting after a successful disable.
-  func setLogin(on turnOn: Bool) {
-    let key = Self.switchKey(Self.loginID)
-    guard let loaded, !pending.contains(key) else { return }
-    performSwitch(key, ToolboxCommands.loginToggle(loaded, on: turnOn)) { [weak self] in
-      if LoginToggle.quitsAfter(turningOn: turnOn) { self?.seams.quit() }
-    }
-  }
-
-  private func performSwitch(
-    _ id: String, _ command: Command, succeeded: @escaping @MainActor () -> Void
-  ) {
-    pending.insert(id)
-    failures[id] = nil
-    seams.runner.run(command) { [weak self] outcome in
-      guard let self else { return }
-      if let failure = ToolboxCommands.switchFailure(for: outcome) {
-        failures[id] = failure
-      } else {
-        succeeded()
-      }
-      refreshSwitches { [weak self] in self?.pending.remove(id) }
-    }
-  }
-
-  private static func buildMenu(
-    stateFilePath: String,
-    disabled: [String: Bool],
-    refreshing: Bool,
-    canRunCommands: Bool,
-    seams: AppSeams
-  ) -> ToolboxCore.Menu {
-    let state = ToolboxState.read(
-      LocalFileReader.read(stateFilePath, limit: ToolboxState.sizeLimit))
-    return MenuModel.build(
-      MenuInput(
-        state: state,
-        disabledLabels: disabled,
-        now: seams.today(),
-        calendar: .autoupdatingCurrent,
-        version: seams.version,
-        refreshing: refreshing,
-        canRunCommands: canRunCommands))
   }
 }

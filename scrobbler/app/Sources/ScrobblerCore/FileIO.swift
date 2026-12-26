@@ -163,7 +163,11 @@ enum FileIO {
     let descriptor = try check(open(url.path, flags), "open")
     defer { close(descriptor) }
     guard isRegularFile(status(of: descriptor)) else {
-      throw FileIOError(call: "fstat", code: EFTYPE)
+      #if canImport(Darwin)
+        throw FileIOError(call: "fstat", code: EFTYPE)
+      #else
+        throw FileIOError(call: "fstat", code: EINVAL)
+      #endif
     }
     // One byte past the cap tells a file over it from one exactly at it.
     let data = readBytes(descriptor, upTo: limit + 1)

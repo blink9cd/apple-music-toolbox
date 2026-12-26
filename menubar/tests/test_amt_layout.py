@@ -37,6 +37,7 @@ class LayoutTest(unittest.TestCase):
                 "local.listensmith.scrobbler",
                 "local.music-curation-export.daily",
                 "local.music-backup-check.daily",
+                "local.music-play-count-baseline.daily",
             ),
         )
 

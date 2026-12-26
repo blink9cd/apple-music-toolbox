@@ -14,7 +14,9 @@ import Testing
   #expect(BarState(problems: 140, worst: .attention).count == "99+")
 }
 
-@Test func offAndGoodNeverLightTheDot() {
+@Test func offGoodAndWaitingNeverLightTheDot() {
+  // Not `BarDot.waiting`, which is a tray's own green dot for work waiting for review.
+  #expect(BarState(problems: 0, worst: .waiting).dot == nil)
   #expect(BarState(problems: 0, worst: .off).dot == nil)
   #expect(BarState(problems: 0, worst: .good).dot == nil)
 }

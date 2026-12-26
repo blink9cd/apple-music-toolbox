@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A stand-in for osascript, for this samples folder's hand run ONLY: put first on PATH,
-# it answers library_audit's three read-only scripts from an invented Music library,
-# so the sample never reaches the real Music.app. Its tracks point into this samples
+# A stand-in for osascript, for this samples folder's hand run ONLY: injected through
+# library_audit.Wiring.run, it answers library_audit's three read-only scripts from an
+# invented Music library, so the sample never reaches the real Music.app. Its tracks point into this samples
 # folder, found from this file's own location. Any other script is refused, exit 1.
 set -euo pipefail
 

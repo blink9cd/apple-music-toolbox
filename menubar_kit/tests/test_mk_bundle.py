@@ -8,6 +8,7 @@ private folder) are tested in signed_app's suites, beside the code that holds th
 
 from __future__ import annotations
 
+import json
 import plistlib
 import stat
 import sys
@@ -155,7 +156,19 @@ class BuildTest(BundleCase):
             self.kit.tools.calls[-1][:3], ["codesign", "--verify", "--strict"]
         )
 
-    def test_sign_without_a_setting_is_refused_before_building(self) -> None:
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
+    def test_sign_without_a_setting_falls_back_to_adhoc_with_warning(self) -> None:
+        self.assertEqual(self.build(sign=True), 0)
+        self.assertEqual(self.kit.log, ["build", "sign", "verify"])
+        (sign_call,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        self.assertEqual(sign_call[sign_call.index("--sign") + 1], "-")
+        self.assertIn("ad-hoc", self.kit.err.getvalue())
+
+    def test_sign_with_a_malformed_setting_is_refused_before_building(self) -> None:
+        self.kit.paths.signing_config.parent.mkdir(parents=True, exist_ok=True)
+        self.kit.paths.signing_config.write_text(
+            "not toml = [\n", encoding="utf-8", newline="\n"
+        )
         with self.assertRaises(mk_bundle.Refused):
             self.build(sign=True)
         self.assertEqual(self.kit.log, [])
@@ -261,6 +274,212 @@ class BundleOptionsTest(BundleCase):
         )
         self.assertEqual(code, 0)
         self.assertIn("signed and verified", self.kit.out.getvalue())
+
+
+class PortableBundleOptionsTest(BundleCase):
+    """Entitlements, secure_timestamp, and homebrew-runtime.json handling."""
+
+    def sign_call(self) -> list[str]:
+        """The one codesign call that signed."""
+        (sign,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        return sign
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
+    def test_entitlements_and_secure_timestamp_forward_to_codesign(self) -> None:
+        self.kit.write_identity()
+        entitlements = self.kit.home / "entitlements.plist"
+        entitlements.write_text(
+            "<plist version='1.0'><dict/></plist>\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        options = mk_bundle.BundleOptions(
+            hardened_runtime=True,
+            entitlements=entitlements,
+            secure_timestamp=True,
+        )
+        self.assertEqual(self.build(sign=True, options=options), 0)
+        sign = self.sign_call()
+        self.assertIn("--timestamp", sign)
+        self.assertNotIn("--timestamp=none", sign)
+        self.assertEqual(sign[sign.index("--entitlements") + 1], str(entitlements))
+
+    def test_secure_timestamp_with_adhoc_identity_is_refused_before_build(self) -> None:
+        options = mk_bundle.BundleOptions(secure_timestamp=True)
+        with self.assertRaises(mk_bundle.Refused):
+            self.build(sign=True, options=options)
+        self.assertEqual(self.kit.log, [])
+        self.assertFalse(
+            any(c[0] in ("swift", "codesign") for c in self.kit.tools.calls)
+        )
+
+    def test_validate_notarize_profile_accepts_and_rejects_tokens(self) -> None:
+        self.assertEqual(
+            mk_bundle.validate_notarize_profile("release.profile_1-ok"),
+            "release.profile_1-ok",
+        )
+        for bad in ("", "-leading-dash", "has space", "a" * 65, "bad/slash"):
+            with self.subTest(bad=bad), self.assertRaises(mk_bundle.Refused):
+                mk_bundle.validate_notarize_profile(bad)
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
+    def test_homebrew_runtime_writes_sorted_ascii_json_resource(self) -> None:
+        self.kit.write_identity()
+        options = mk_bundle.BundleOptions(
+            hardened_runtime=True,
+            homebrew_runtime={
+                "formula": "example-tool",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/menubar/menubar.py",
+                "scripts": {"helper": "libexec/helper/helper.py"},
+                "tap": "example-owner/tap",
+            },
+        )
+        self.assertEqual(self.build(sign=True, options=options), 0)
+        runtime_file = (
+            self.out_dir
+            / _APP
+            / "Contents"
+            / "Resources"
+            / mk_bundle.HOMEBREW_RUNTIME_RESOURCE
+        )
+        self.assertTrue(runtime_file.is_file())
+        parsed = json.loads(runtime_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            parsed,
+            {
+                "formula": "example-tool",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/menubar/menubar.py",
+                "scripts": {"helper": "libexec/helper/helper.py"},
+                "tap": "example-owner/tap",
+            },
+        )
+
+    def test_homebrew_runtime_accepts_what_a_formula_ships(self) -> None:
+        runtime: dict[str, object] = {
+            "formula": "example-tool",
+            "python_rel": "libexec/venv/bin/python",
+            "script_rel": "libexec/menubar/menubar.py",
+            "scripts": {"helper": "libexec/helper/helper.py"},
+            "tap": "example-owner/tap",
+        }
+        self.assertEqual(mk_bundle.validate_homebrew_runtime(runtime), runtime)
+        del runtime["tap"], runtime["scripts"]
+        self.assertEqual(mk_bundle.validate_homebrew_runtime(runtime), runtime)
+
+    def test_homebrew_runtime_rejects_invalid_metadata_before_building(self) -> None:
+        bad_cases: list[Mapping[str, object]] = [
+            {
+                "formula": "../bad",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "foo_bar",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "foo.bar",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "foo--bar",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "foo-",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "1tool",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "good",
+                "python_rel": "/usr/bin/python3",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/../bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "good",
+                "python_rel": "bin/python",
+                "script_rel": "libexec/a.py",
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "",
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+                "extra": "nope",
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+                "scripts": {"bad key": "libexec/x.py"},
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+                "scripts": {"ok": "../escape.py"},
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+                "scripts": "not-a-map",
+            },
+            {
+                "formula": "good",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+                "tap": "invalid",
+            },
+            {
+                "formula": 123,
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/a.py",
+            },
+        ]
+        for payload in bad_cases:
+            with self.subTest(payload=payload):
+                options = mk_bundle.BundleOptions(homebrew_runtime=payload)
+                with self.assertRaises(mk_bundle.Refused):
+                    self.build(options=options)
+        self.assertEqual(self.kit.log, [])
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
+    def test_homebrew_runtime_refuses_colliding_resource_name(self) -> None:
+        def colliding(_host: object, scratch: Path) -> Mapping[str, Path]:
+            other = scratch / mk_bundle.HOMEBREW_RUNTIME_RESOURCE
+            other.write_text("{}\n", encoding="utf-8", newline="\n")
+            return {mk_bundle.HOMEBREW_RUNTIME_RESOURCE: other}
+
+        options = mk_bundle.BundleOptions(
+            resources=colliding,
+            homebrew_runtime={
+                "formula": "example-tool",
+                "python_rel": "libexec/venv/bin/python",
+                "script_rel": "libexec/menubar/menubar.py",
+            },
+        )
+        with self.assertRaises(mk_bundle.Refused):
+            self.build(options=options)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct entry

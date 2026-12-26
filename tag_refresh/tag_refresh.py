@@ -39,9 +39,10 @@ sys.path.insert(0, str(SRC_DIR))
 # "How this project's tools import it".
 sys.path += [
     str(Path(__file__).resolve().parents[1] / name)
-    for name in ("stdio_utf8", "help_formatter", "html_page")
+    for name in ("stdio_utf8", "help_formatter", "html_page", "atomic_write")
 ]
 
+import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
 import help_formatter  # noqa: E402 - import follows the sys.path bootstrap above
 import music_calls  # noqa: E402 - import follows the sys.path bootstrap above
 import refresh_core  # noqa: E402 - import follows the sys.path bootstrap above
@@ -130,9 +131,16 @@ def load_tag_reader() -> refresh_core.TagReader | None:
     return read_album_tag
 
 
+#: Maximum bytes accepted from a ``--tracks-from`` file or standard input (16 MiB).
+MAX_LIST_BYTES = 16 * 1024 * 1024
+
+
 def _read_stdin() -> bytes:
-    """Standard input's bytes, read to its end."""
-    return sys.stdin.buffer.read()
+    """Standard input's bytes, bounded by `MAX_LIST_BYTES`."""
+    data = sys.stdin.buffer.read(MAX_LIST_BYTES + 1)
+    if len(data) > MAX_LIST_BYTES:
+        raise _CannotStart(f"standard input exceeds {MAX_LIST_BYTES} bytes")
+    return data
 
 
 def real_wiring() -> Wiring:
@@ -155,24 +163,39 @@ Prerequisites:
   refresh_tags extra, is installed.
 
 Modes, exactly one:
-  --whole-library refreshes every file track, {refresh_core.BATCH_TRACKS} tracks a call.
+  --whole-library refreshes every file track, {refresh_core.BATCH_TRACKS} tracks a call
+  by default (override with --batch-size).
   Otherwise the MP3s that --track, --album and --tracks-from name, which combine,
-  are looked up per album folder and refreshed by id. A list file is UTF-8, one
-  absolute MP3 path per line, each line ended by a linefeed: a last line with no
-  linefeed is reported and not read. See the companion doc.
+  are looked up per album folder and refreshed by id in bounded chunks. A list file
+  is UTF-8, one absolute MP3 path per line, each line ended by a linefeed: a last
+  line with no linefeed is reported and not read. See the companion doc.
 
   --missing-list FILE writes the MP3s an explicit run found not in Music to FILE,
-  in the same list format, replaced whole; refused inside a git working tree, since
-  it lists library paths. Nothing is ever added to Music.app.
+  and --remaining-list FILE writes the MP3s left by a stopped explicit run so it can
+  be resumed with --tracks-from; both use the same list format, replaced whole, and
+  are refused inside a git working tree. Nothing is ever added to Music.app.
 
 Exit codes:
   0    everything asked for was refreshed, or reported not in Music
   1    a call failed, a track was stale, the run stopped at a timeout, a named
-       input could not be used, or the missing list could not be written
+       input could not be used, or an output list could not be written
   2    could not start: not macOS, Music.app not running or the probe unanswered,
-       bad options, nothing to refresh, an unreadable list file, or a missing list
+       bad options, nothing to refresh, an unreadable list file, or an output list
        inside a git working tree or a folder that does not exist
   130  interrupted (Ctrl-C); the report covers the calls that finished"""
+
+
+def _positive_int(text: str) -> int:
+    """Parse *text* as an integer >= 1, or raise `argparse.ArgumentTypeError`."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid positive integer: {text!r}"
+        ) from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
 
 
 class _GivenOnce(argparse.Action):
@@ -193,6 +216,21 @@ class _GivenOnce(argparse.Action):
         if getattr(namespace, self.dest) is not None:
             parser.error(f"{option_string} is given once: one list a run")
         setattr(namespace, self.dest, values)
+
+
+class _BatchSize(argparse.Action):
+    """Store ``--batch-size`` and mark that the user passed it explicitly."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        """Record the explicit batch size so explicit mode can refuse it."""
+        setattr(namespace, self.dest, values)
+        setattr(namespace, "batch_size_explicit", True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -245,11 +283,26 @@ def build_parser() -> argparse.ArgumentParser:
         "named files.",
     )
     parser.add_argument(
+        "--batch-size",
+        action=_BatchSize,
+        type=_positive_int,
+        default=refresh_core.BATCH_TRACKS,
+        metavar="N",
+        help="Whole-library mode: tracks refreshed per AppleScript call.",
+    )
+    parser.add_argument(
         "--missing-list",
         type=Path,
         metavar="FILE",
         help="Explicit mode: write the MP3s not in Music to FILE, one path a line. "
         "Left out, no file is written.",
+    )
+    parser.add_argument(
+        "--remaining-list",
+        type=Path,
+        metavar="FILE",
+        help="Explicit mode: write the MP3s left by a stopped run to FILE, one path "
+        "a line, so it can be resumed with --tracks-from. Left out, no file is written.",
     )
     return parser
 
@@ -263,25 +316,8 @@ def refuse_bad_modes(parser: argparse.ArgumentParser, args: argparse.Namespace) 
         parser.error(
             "choose a mode: --whole-library, or at least one of --track, --album, --tracks-from"
         )
-
-
-def refuse_bad_missing_list(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
-) -> None:
-    """Exit 2 through *parser* when ``--missing-list`` cannot be written, before any work.
-
-    Only explicit mode finds files not in Music, and a list of library paths must never
-    land inside a repository (`report_file.refusal`).
-    """
-    if args.missing_list is None:
-        return
-    if args.whole_library:
-        parser.error(
-            "--missing-list lists explicit mode's files: not with --whole-library"
-        )
-    reason = report_file.refusal(args.missing_list)
-    if reason is not None:
-        parser.error(f"--missing-list: {reason}")
+    if getattr(args, "batch_size_explicit", False) and not args.whole_library:
+        parser.error("--batch-size applies only with --whole-library")
 
 
 # --- Output --------------------------------------------------------------------------
@@ -325,7 +361,9 @@ def _list_sources(
     if args.tracks_from == STDIN_LIST:
         return [refresh_core.ListSource(STDIN_LIST, wiring.read_stdin())]
     try:
-        data = Path(args.tracks_from).read_bytes()
+        data = atomic_write.read_bytes_nofollow(
+            Path(args.tracks_from), max_bytes=MAX_LIST_BYTES
+        ).data
     except OSError as error:
         raise _CannotStart(
             f"cannot read the list file {args.tracks_from}: {error.strerror or error}"
@@ -373,48 +411,30 @@ def _whole_library(args: argparse.Namespace, wiring: Wiring) -> int:
     """Refresh the whole library, print its report; return its exit code."""
     _require_music(wiring)
     dry_run = bool(args.dry_run)
-    run = refresh_run.refresh_library(_seams(wiring), dry_run=dry_run)
+    run = refresh_run.refresh_library(
+        _seams(wiring), dry_run=dry_run, batch_size=args.batch_size
+    )
     print(refresh_report.format_library(run, dry_run=dry_run), end="")
     return refresh_report.library_exit_code(run)
 
 
-def _missing_list_bytes(run: refresh_run.AlbumsRun) -> bytes:
-    """The list file of every MP3 *run* found not in Music, in report order.
-
-    Each path is written as the file system's own bytes, linefeed ended. A path
-    holding a linefeed cannot be written in the list format, so it is reported instead.
-    """
-    lines: list[bytes] = []
-    for mp3 in (mp3 for album in run.albums for mp3 in album.not_in_music):
-        raw = os.fsencode(mp3.path)
-        if b"\n" in raw:
-            _notice(
-                f"--missing-list: {mp3.path}: holds a linefeed, so it is not written"
-            )
+def _write_output_lists(
+    args: argparse.Namespace, run: refresh_run.AlbumsRun, code: int
+) -> int:
+    """Write any requested explicit-mode output lists; raise *code* to 1 on failure."""
+    missing = [m.path for a in run.albums for m in a.not_in_music]
+    remaining = [m.path for a in run.albums for m in a.remaining]
+    for target, paths, flag, label in (
+        (args.missing_list, missing, "--missing-list", "missing list"),
+        (args.remaining_list, remaining, "--remaining-list", "remaining list"),
+    ):
+        if target is None:
             continue
-        lines.append(raw + b"\n")
-    return b"".join(lines)
-
-
-def _write_missing_list(target: Path, run: refresh_run.AlbumsRun, code: int) -> int:
-    """Write the missing list to *target*; return *code*, raised to 1 when it failed.
-
-    The target is asked again whether it may be written, at the moment of writing:
-    the answer given at start may no longer hold (a repository made around its
-    folder mid-run, say). A refusal then is reported as a failed write.
-    """
-    failed = code if code != refresh_report.EXIT_OK else refresh_report.EXIT_PARTIAL
-    reason = report_file.refusal(target)
-    if reason is not None:
-        _notice(f"--missing-list: {reason}")
-        return failed
-    try:
-        report_file.write_atomically(target, _missing_list_bytes(run))
-    except OSError as error:
-        _notice(
-            f"--missing-list: cannot write the missing list {target}: {error.strerror or error}"
+        ok = report_file.write_path_list(
+            target, paths, flag=flag, label=label, notice=_notice
         )
-        return failed
+        if not ok and code == refresh_report.EXIT_OK:
+            code = refresh_report.EXIT_PARTIAL
     return code
 
 
@@ -428,9 +448,7 @@ def _explicit(args: argparse.Namespace, wiring: Wiring) -> int:
     hint = NO_MUTAGEN_HINT if wiring.tag_reader is None else None
     print(refresh_report.format_albums(run, dry_run=dry_run, hint=hint), end="")
     code = refresh_report.albums_exit_code(run, problems=_counted(collected.problems))
-    if args.missing_list is None:
-        return code
-    return _write_missing_list(args.missing_list, run, code)
+    return _write_output_lists(args, run, code)
 
 
 def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> int:
@@ -442,7 +460,14 @@ def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> 
     parser = build_parser()
     args = parser.parse_args(argv)
     refuse_bad_modes(parser, args)
-    refuse_bad_missing_list(parser, args)
+    report_file.refuse_output_lists(
+        parser,
+        (
+            ("--missing-list", args.missing_list),
+            ("--remaining-list", args.remaining_list),
+        ),
+        whole_library=bool(args.whole_library),
+    )
     wiring = wiring or real_wiring()
     # Before any file is read or any call made: there is no Music.app to ask elsewhere.
     if wiring.platform != _DARWIN:

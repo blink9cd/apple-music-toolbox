@@ -18,7 +18,7 @@ private let testSettings = ToolboxSettings(
       == Command(
         executable: "/usr/local/bin/python3",
         arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "refresh"],
-        timeoutSeconds: 70))
+        timeoutSeconds: 420))
 
   #expect(
     ToolboxCommands.switchAgent(testSettings, label: "local.listensmith.scrobbler", on: true)
@@ -28,7 +28,7 @@ private let testSettings = ToolboxSettings(
           "/opt/toolbox/menubar/menubar.py", "--mode", "switch",
           "--agent", "local.listensmith.scrobbler", "--state", "on",
         ],
-        timeoutSeconds: 30))
+        timeoutSeconds: agentSwitchLimitSeconds))
 
   #expect(
     ToolboxCommands.switchAgent(testSettings, label: "local.listensmith.scrobbler", on: false)
@@ -38,7 +38,7 @@ private let testSettings = ToolboxSettings(
           "/opt/toolbox/menubar/menubar.py", "--mode", "switch",
           "--agent", "local.listensmith.scrobbler", "--state", "off",
         ],
-        timeoutSeconds: 30))
+        timeoutSeconds: agentSwitchLimitSeconds))
 
   #expect(
     ToolboxCommands.kickstart(testSettings, label: "local.music-backup-check.daily")
@@ -48,7 +48,7 @@ private let testSettings = ToolboxSettings(
           "/opt/toolbox/menubar/menubar.py", "--mode", "kickstart",
           "--agent", "local.music-backup-check.daily",
         ],
-        timeoutSeconds: 30))
+        timeoutSeconds: 120))
 }
 
 @Test func loginToggleAndPrintDisabledCommandsMatchCLIShape() {
@@ -57,21 +57,21 @@ private let testSettings = ToolboxSettings(
       == Command(
         executable: "/usr/local/bin/python3",
         arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "enable"],
-        timeoutSeconds: 30))
+        timeoutSeconds: agentSwitchLimitSeconds))
 
   #expect(
     ToolboxCommands.loginToggle(testSettings, on: false)
       == Command(
         executable: "/usr/local/bin/python3",
         arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "disable"],
-        timeoutSeconds: 30))
+        timeoutSeconds: agentSwitchLimitSeconds))
 
   #expect(
     ToolboxCommands.printDisabled(uid: 501)
       == Command(
         executable: "/bin/launchctl",
         arguments: ["print-disabled", "gui/501"],
-        timeoutSeconds: 10))
+        timeoutSeconds: 60))
 }
 
 @Test func failureExtractionCoversAllOutcomes() {
@@ -100,4 +100,83 @@ private let testSettings = ToolboxSettings(
   #expect(ToolboxCommands.commandFailure(for: .timedOut) == "timed out")
   #expect(
     ToolboxCommands.commandFailure(for: .couldNotStart("enoent")) == "could not start: enoent")
+}
+
+@Test func onlyATimeoutOrARunningRefreshIsSlow() {
+  let words = Data("timed out".utf8)
+  #expect(ToolboxCommands.wasSlow(.timedOut))
+  #expect(ToolboxCommands.wasSlow(.exited(code: 75, output: Data(), errorTail: "")))
+  #expect(!ToolboxCommands.wasSlow(.exited(code: 1, output: words, errorTail: "timed out")))
+  #expect(!ToolboxCommands.wasSlow(.exited(code: 0, output: words, errorTail: "")))
+  #expect(!ToolboxCommands.wasSlow(.couldNotStart("timed out")))
+}
+
+@Test func theNotesHoldForARefreshThatNeverRan() {
+  // Both also show when another refresh was running, which says nothing of this one's speed.
+  for note in [ToolboxCommands.slowRefreshNote, ToolboxCommands.pageNotReadyNote] {
+    #expect(!note.localizedCaseInsensitiveContains("slow"))
+  }
+}
+
+@Test func refusedAndConfigCommandsMatchCLIShape() {
+  #expect(
+    ToolboxCommands.refusedList(testSettings)
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "refused-list"],
+        timeoutSeconds: 120))
+
+  #expect(
+    ToolboxCommands.refusedRetry(testSettings, entry: "a.json")
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: [
+          "/opt/toolbox/menubar/menubar.py", "--mode", "refused-retry", "--entry=a.json",
+        ],
+        timeoutSeconds: 120))
+
+  #expect(
+    ToolboxCommands.refusedRetry(testSettings, entry: nil)
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "refused-retry", "--all"],
+        timeoutSeconds: 120))
+
+  #expect(
+    ToolboxCommands.configGet(testSettings, target: .backupCheck)
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: [
+          "/opt/toolbox/menubar/menubar.py", "--mode", "config-get", "--target", "backup_check",
+        ],
+        timeoutSeconds: 120))
+
+  #expect(
+    ToolboxCommands.configSet(testSettings, target: .curationExport, json: "{}")
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: [
+          "/opt/toolbox/menubar/menubar.py", "--mode", "config-set",
+          "--target", "curation_export", "--config-json", "{}",
+        ],
+        timeoutSeconds: 120))
+}
+
+@Test func workflowAndDoctorCommandsMatchCLIShape() {
+  #expect(
+    ToolboxCommands.runWorkflow(testSettings, workflow: .phoneAudit, argsJSON: "{}")
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: [
+          "/opt/toolbox/menubar/menubar.py", "--mode", "run-workflow",
+          "--workflow", "phone_audit", "--workflow-args", "{}",
+        ],
+        timeoutSeconds: 780))
+
+  #expect(
+    ToolboxCommands.doctor(testSettings)
+      == Command(
+        executable: "/usr/local/bin/python3",
+        arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "doctor"],
+        timeoutSeconds: 120))
 }

@@ -15,7 +15,8 @@ and locate demand), `run_allowlist` (the scripts the app may start) and `run_lay
 (the names and paths). The generic build, sign and install steps they call
 are signed_app's, a shared library. A refusal starts with ``ERROR:`` and exits
 2; a build, sign or launchd step that fails, or any other ``OSError``, starts with
-``ERROR:`` and exits 1, never a traceback. Each is one line, with one exception: a
+``ERROR:`` and exits 1, never a traceback; ``locate`` exits 75 when only its codesign
+check ran out of time, as ``status`` does. Each is one line, with one exception: a
 codesign step that fails prints ``ERROR: codesign sign failed (exit N):`` (or ``codesign
 verify``) and then what codesign wrote, on as many lines as it took, with the signing
 identity redacted.
@@ -132,16 +133,22 @@ def run_uninstall(_args: argparse.Namespace, host: HostSource) -> int:
     return run_install.uninstall(host(), layout)
 
 
-def run_status_command(_args: argparse.Namespace, host: HostSource) -> int:
+def run_status_command(args: argparse.Namespace, host: HostSource) -> int:
     """Print whether the app is installed and intact, and what it may start."""
     layout = run_layout.load_layout(LAYOUT_FILE)
-    return run_status.status(host(), layout)
+    return run_status.status(host(), layout, output_format=args.format)
 
 
 def run_locate(args: argparse.Namespace, host: HostSource) -> int:
     """Print the installed executable's path for one interpreter and script."""
     layout = run_layout.load_layout(LAYOUT_FILE)
-    return run_status.locate(host(), layout, python=args.python, script=args.script)
+    return run_status.locate(
+        host(),
+        layout,
+        python=args.python,
+        script=args.script,
+        codesign_timeout=args.codesign_timeout,
+    )
 
 
 #: The subcommand table the helper below adds to.
@@ -205,6 +212,14 @@ def _add_locate(commands: _Commands) -> None:
         metavar="PATH",
         help="the script the job runs, exactly as the job will pass it",
     )
+    locate.add_argument(
+        "--codesign-timeout",
+        type=float,
+        default=app_bundle.CODESIGN_TIMEOUT_S,
+        metavar="SECONDS",
+        help="how long codesign may take; set it below your own bound on this command, "
+        "so the allowlist is still checked",
+    )
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -232,11 +247,17 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         "remove the app; jobs that start through it then fail",
         run_uninstall,
     )
-    _subparser(
+    status_parser = _subparser(
         commands,
         "status",
         "report whether the app is installed and its signature verifies",
         run_status_command,
+    )
+    status_parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="output format: human-readable lines or one JSON object",
     )
     _add_locate(commands)
     return parser
@@ -262,6 +283,8 @@ def main(
         code: int = args.handler(args, source)
     except _REFUSALS as error:
         return _report(error, host, built, EXIT_CANNOT)
+    except run_status.CheckTimedOut as error:
+        return _report(error, host, built, launchd_agent.EXIT_TIMED_OUT)
     except _FAILURES as error:
         return _report(error, host, built, EXIT_FAILED)
     return code

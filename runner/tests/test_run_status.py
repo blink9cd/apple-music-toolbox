@@ -140,6 +140,102 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("HEALTHY (exit 0)", self.kit.out.getvalue())
 
+    def test_installed_allowlist_refuses_symlink_info_plist(self) -> None:
+        bundle = self.kit.paths.app_bundle
+        contents = bundle / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        real = self.kit.home / "real.plist"
+        real.write_bytes(
+            plistlib.dumps({"AMTRunnerAllowlist": dict(self.kit.allowlist())})
+        )
+        (contents / "Info.plist").symlink_to(real)
+        with self.assertRaises(run_status.Refused):
+            run_status.installed_allowlist(bundle)
+
+    def test_status_json_reports_healthy_not_installed_attention_and_timeout(
+        self,
+    ) -> None:
+        import json
+
+        # Not installed -> exit 2 JSON with plain reason.
+        code_ni = run_status.status(
+            self.kit.host, self.kit.layout, output_format="json"
+        )
+        self.assertEqual(code_ni, 2)
+        doc_ni = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc_ni["verdict"], "not_installed")
+        self.assertEqual(doc_ni["exit_code"], 2)
+        self.assertFalse(doc_ni["installed"])
+        self.assertEqual(len(doc_ni["reasons"]), 1)
+        self.assertNotIn("runner.py", doc_ni["reasons"][0]["text"])
+        self.assertNotIn("Claude", doc_ni["reasons"][0]["text"])
+
+        # Healthy -> exit 0 JSON.
+        self.kit.out.seek(0)
+        self.kit.out.truncate()
+        self.kit.install_app()
+        code_ok = run_status.status(
+            self.kit.host, self.kit.layout, output_format="json"
+        )
+        self.assertEqual(code_ok, 0)
+        doc_ok = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc_ok["verdict"], "healthy")
+        self.assertTrue(doc_ok["installed"])
+        self.assertEqual(doc_ok["reasons"], [])
+        self.assertEqual(doc_ok["unchecked"], [])
+
+        # Attention with multiple reasons (bad signature + legacy copy) preserves all.
+        self.kit.out.seek(0)
+        self.kit.out.truncate()
+        self.kit.tools.verify_rc = 1
+        self.kit.install_legacy()
+        code_att = run_status.status(
+            self.kit.host, self.kit.layout, output_format="json"
+        )
+        self.assertEqual(code_att, 1)
+        doc_att = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc_att["verdict"], "attention")
+        self.assertEqual(len(doc_att["reasons"]), 2)
+        for reason in doc_att["reasons"]:
+            self.assertNotIn("run install", reason["text"])
+        self.assertIn("Retire Legacy", doc_att["reasons"][1]["text"])
+        self.assertNotIn("Claude", json.dumps(doc_att))
+
+        # Timed out alongside legacy -> exit 1 JSON, unchecked signature.
+        import shutil
+        import subprocess
+        from collections.abc import Mapping, Sequence
+
+        def late_run(
+            argv: Sequence[str],
+            *,
+            cwd: Path,
+            timeout: float,
+            env: Mapping[str, str] | None = None,
+        ) -> subprocess.CompletedProcess[str]:
+            del cwd, env
+            raise subprocess.TimeoutExpired(list(argv), timeout)
+
+        slow_host = dataclasses.replace(self.kit.host, run=late_run)
+        self.kit.out.seek(0)
+        self.kit.out.truncate()
+        code_both = run_status.status(slow_host, self.kit.layout, output_format="json")
+        self.assertEqual(code_both, 1)
+        doc_both = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc_both["unchecked"], ["runner"])
+        self.assertTrue(doc_both["reasons"][-1]["timed_out"])
+
+        # Timed out alone -> exit 75 JSON.
+        self.kit.out.seek(0)
+        self.kit.out.truncate()
+        shutil.rmtree(self.kit.paths.legacy_bundle)
+        code_to = run_status.status(slow_host, self.kit.layout, output_format="json")
+        self.assertEqual(code_to, 75)
+        doc_to = json.loads(self.kit.out.getvalue())
+        self.assertEqual(doc_to["verdict"], "timed_out")
+        self.assertTrue(doc_to["reasons"][0]["timed_out"])
+        self.assertEqual(doc_to["unchecked"], ["runner"])
+
 
 if __name__ == "__main__":
     unittest.main()

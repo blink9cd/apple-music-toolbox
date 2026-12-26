@@ -64,6 +64,21 @@ class ReplacePrivateTest(FolderCase):
         self.assertEqual(self.mode("page.html"), 0o600)
         self.assertEqual(kit.FILE_MODE, 0o600)
 
+    def test_unsafe_names_are_refused(self) -> None:
+        for bad in (
+            "",
+            ".",
+            "..",
+            "../escape.txt",
+            "sub/page.html",
+            "sub\\page.html",
+            "/etc/passwd",
+            "page\x00.html",
+            "C:page.html",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                kit.replace_private(self.folder, bad, "x")
+
 
 class BuildRecordTest(FolderCase):
     """The record round-trips, and a failure keeps the last success."""
@@ -127,6 +142,19 @@ class BuildRecordTest(FolderCase):
             kit.BuildRecord(built=LATER, ok=False, last_ok=None, error="boom"),
         )
 
+    def test_oversized_error_is_truncated_within_max_record_bytes(self) -> None:
+        for huge in ("x" * (kit.MAX_RECORD_BYTES * 2), "\u00e9" * kit.MAX_RECORD_BYTES):
+            with self.subTest(prefix=huge[:1]):
+                kit.write_build_record(self.folder, FIRST, ok=False, error=huge)
+                raw = (self.folder / kit.BUILD_NAME).read_bytes()
+                self.assertLessEqual(len(raw), kit.MAX_RECORD_BYTES)
+                record = kit.read_build_record(self.folder)
+                self.assertIsNotNone(record)
+                assert record is not None
+                self.assertIsNotNone(record.error)
+                assert record.error is not None
+                self.assertTrue(record.error.endswith("..."))
+
 
 class BadRecordTest(FolderCase):
     """Every unreadable or misshapen record reads as no record."""
@@ -137,6 +165,11 @@ class BadRecordTest(FolderCase):
             with self.subTest(data=data[:8]):
                 self.put(data)
                 self.assertIsNone(kit.read_build_record(self.folder))
+
+    def test_deeply_nested_json_returns_none(self) -> None:
+        depth = 5000
+        self.put((b"[" * depth) + (b"]" * depth))
+        self.assertIsNone(kit.read_build_record(self.folder))
 
     def test_a_folder_in_the_record_place(self) -> None:
         (self.folder / kit.BUILD_NAME).mkdir(parents=True)

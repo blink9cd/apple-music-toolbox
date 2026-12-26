@@ -15,8 +15,8 @@ private func nowPlayingRecords(_ effects: [EngineEffect]) -> [NowPlayingRecord] 
 }
 
 /// The only item's info of `record`.
-private func info(_ record: NowPlayingRecord) -> AdditionalInfo {
-  record.payload[0].trackMetadata.additionalInfo
+private func info(_ record: NowPlayingRecord) throws -> AdditionalInfo {
+  try #require(record.payload[0].trackMetadata.additionalInfo)
 }
 
 @Test func quittingMusicSendsAStoppedRecordBeforeTheClose() throws {
@@ -28,10 +28,11 @@ private func info(_ record: NowPlayingRecord) -> AdditionalInfo {
       "now stopped 5000", "enqueue \(trackOne) heard 4 piece 1", "stop polling", "save nothing",
     ])
   let stopped = try #require(nowPlayingRecords(effects).first)
-  #expect(info(stopped).lsState == .stopped)
-  #expect(info(stopped).lsPersistentID == trackOne)
-  #expect(info(stopped).lsPlayID == playID(1))
-  #expect(info(stopped).lsMeasuredAt == base + 105)
+  let stoppedInfo = try info(stopped)
+  #expect(stoppedInfo.lsState == .stopped)
+  #expect(stoppedInfo.lsPersistentID == trackOne)
+  #expect(stoppedInfo.lsPlayID == playID(1))
+  #expect(stoppedInfo.lsMeasuredAt == base + 105)
   #expect(stopped.payload[0].trackMetadata.trackName == "Paper Comet")
   #expect(stopped.payload[0].trackMetadata.artistName == "Velvet Marsh")
 }
@@ -43,11 +44,11 @@ private func info(_ record: NowPlayingRecord) -> AdditionalInfo {
     labels(effects) == ["now stopped 5000", "enqueue \(trackOne) heard 5 piece 1", "save nothing"])
 }
 
-@Test func aStoppedReadSendsAStoppedRecord() {
+@Test func aStoppedReadSendsAStoppedRecord() throws {
   var engine = engineWithOpenPlay()
   _ = run(&engine, steadyReads(from: 100, firstMs: 0, count: 6))
   let effects = engine.handle(.position(position(.stopped, 0, nil), at: base + 112))
-  #expect(nowPlayingRecords(effects).map { info($0).lsState } == [.stopped])
+  #expect(try nowPlayingRecords(effects).map { try info($0).lsState } == [.stopped])
   #expect(labels(effects).first == "now stopped 12000")
 }
 

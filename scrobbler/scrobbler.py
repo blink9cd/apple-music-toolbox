@@ -5,10 +5,11 @@ Music.app and submits each listen to the store; this file is the command line th
 manages it. Both read one layout file, ``layout.json`` beside this file, through
 `scrob_layout` here and through constants a Swift test holds equal to it there.
 
-The commands are ``version``, ``build``, ``install``, ``uninstall``, and ``status``; what
-each does is in ``scrobbler.md`` and in the modules under ``src/`` that hold it:
+The commands are ``version``, ``build``, ``install``, ``uninstall``, ``status``,
+``set-aside``, ``put-back``, and ``retry``; what each does is in ``scrobbler.md`` and in the modules under ``src/`` that hold it:
 `scrob_bundle` (build and sign), `scrob_agent` (install and uninstall), `scrob_status`
-(status and the session check), `scrob_status_json` (status's JSON form), `scrob_host`
+(status and the session check), `scrob_status_json` (status's JSON form), `scrob_refused`
+(set-aside, put-back, and retry), `scrob_host`
 (the process facts every command reads), and `scrob_layout` (the names and paths);
 the generic steps the first three call are signed_app's, a shared library. A
 refusal is one ``ERROR:`` line and exit 2; a build, sign, or launchd step that fails, or
@@ -49,6 +50,7 @@ sys.path += [
         "help_formatter",
         "bounded_run",
         "launchd_agent",
+        "status_report",
         "swift_gate/src",
         "signed_app",
     )
@@ -63,6 +65,7 @@ import scrob_agent  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_bundle  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_host  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_layout  # noqa: E402 - import follows the sys.path bootstrap above
+import scrob_refused  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_status  # noqa: E402 - import follows the sys.path bootstrap above
 import scrob_status_json  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
@@ -87,7 +90,11 @@ _EPILOG: Final = (
 #: OSError is a failure too: any the commands do not turn into one of their own (an
 #: uninstall's plist that cannot be removed, say) is still one ERROR line, not a traceback.
 _FAILURES: Final = (scrob_bundle.BuildFailed, launchd_agent.LaunchdError, OSError)
-_REFUSALS: Final = (scrob_bundle.Refused, scrob_layout.LayoutError)
+_REFUSALS: Final = (
+    scrob_bundle.Refused,
+    scrob_layout.LayoutError,
+    scrob_refused.BadEntry,
+)
 #: How a command gets its host: built only when the command needs one.
 HostSource = Callable[[], scrob_host.Host]
 #: A command's handler: the parsed arguments and the host source in, the exit code out.
@@ -136,13 +143,54 @@ def run_status(args: argparse.Namespace, host: HostSource) -> int:
             print(line, file=built.out)
         return 0
     layout = scrob_layout.load_layout(LAYOUT_FILE)
-    report = scrob_status.gather_status(built, layout)
+    budget_s = scrob_status.JSON_BUDGET_S if args.json else None
+    report = scrob_status.gather_status(built, layout, budget_s=budget_s)
     if args.json:
         print(json.dumps(scrob_status_json.report_json(report)), file=built.out)
         return report.exit_code
     for line in scrob_status.format_lines(report):
         print(line, file=built.out)
     return report.exit_code
+
+
+def _run_move(args: argparse.Namespace, host: HostSource, *, back: bool) -> int:
+    """Move refused records aside, or `back`, and print what moved as one JSON object."""
+    built = host()
+    paths = scrob_layout.load_layout(LAYOUT_FILE).paths(built.home)
+    source, target = paths.refused_dir, paths.set_aside_dir
+    if back:
+        source, target = target, source
+    done = scrob_refused.move(source, target, args.entry)
+    made = {
+        "moved": list(done.moved),
+        "failed": [{"filename": name, "error": why} for name, why in done.failed],
+        "set_aside_count": len(scrob_refused.records(paths.set_aside_dir)),
+    }
+    print(json.dumps(made), file=built.out)
+    return EXIT_FAILED if done.failed else 0
+
+
+def run_set_aside(args: argparse.Namespace, host: HostSource) -> int:
+    """Move refused records out of the folder the app counts."""
+    return _run_move(args, host, back=False)
+
+
+def run_put_back(args: argparse.Namespace, host: HostSource) -> int:
+    """Move records set aside back into the refused folder."""
+    return _run_move(args, host, back=True)
+
+
+def run_retry(args: argparse.Namespace, host: HostSource) -> int:
+    """Move refused records back into the queue without overwriting queued files."""
+    built = host()
+    paths = scrob_layout.load_layout(LAYOUT_FILE).paths(built.home)
+    done = scrob_refused.retry(paths.refused_dir, paths.queue_dir, args.entry)
+    made = {
+        "retried": list(done.moved),
+        "failed": [{"filename": name, "error": why} for name, why in done.failed],
+    }
+    print(json.dumps(made), file=built.out)
+    return EXIT_FAILED if done.failed else 0
 
 
 def _session_lines(host: scrob_host.Host) -> list[str]:
@@ -180,6 +228,25 @@ def _subparser(
     )
     parser.set_defaults(handler=handler)
     return parser
+
+
+def _add_move_parsers(commands: _Commands) -> None:
+    """The three commands that move refused records, each given one record or all."""
+    for name, summary, handler in (
+        (
+            "set-aside",
+            "move refused plays out of the count; delete none",
+            run_set_aside,
+        ),
+        ("put-back", "move plays set aside back among the refused", run_put_back),
+        ("retry", "move refused plays back into the queue to try again", run_retry),
+    ):
+        which = _subparser(commands, name, summary, handler)
+        chosen = which.add_mutually_exclusive_group(required=True)
+        chosen.add_argument(
+            "--entry", metavar="NAME", help="the one record to move, by its file name"
+        )
+        chosen.add_argument("--all", action="store_true", help="move every record")
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -232,6 +299,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         action="store_true",
         help="print the health as one JSON object, for a program; same exit codes",
     )
+    _add_move_parsers(commands)
     return parser
 
 
@@ -257,6 +325,8 @@ def main(
         return _report(error, host, built, EXIT_CANNOT)
     except _FAILURES as error:
         return _report(error, host, built, EXIT_FAILED)
+    except scrob_refused.MoveInProgress as error:
+        return _report(error, host, built, launchd_agent.EXIT_TIMED_OUT)
     return code
 
 

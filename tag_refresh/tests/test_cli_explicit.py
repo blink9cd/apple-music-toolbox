@@ -328,5 +328,109 @@ class HintTest(ExplicitCase):
         self.assertNotIn(_HINT, result.stdout)
 
 
+class RefreshChunkingTest(cf.CliCase):
+    """A large album folder's refresh is chunked into bounded refresh_ids calls."""
+
+    def _big_album(self, count: int) -> tuple[Path, list[cf.Track]]:
+        names = [f"{i:02d} track.mp3" for i in range(1, count + 1)]
+        mp3s = self.album("Big Band/Large Album", *names)
+        tracks = [
+            cf.Track(100 + i, cf.pid(100 + i), "Large Album", mp3)
+            for i, mp3 in enumerate(mp3s, start=1)
+        ]
+        return mp3s[0].parent, tracks
+
+    def test_matched_pairs_are_refreshed_in_bounded_chunks_and_summed(self) -> None:
+        batch = amr.refresh_run.REFRESH_IDS_BATCH
+        folder, tracks = self._big_album(batch + 3)
+        music = cf.FakeMusic(
+            tracks=tracks,
+            answers={
+                (cf.REFRESH_IDS, 1): cf.completed(f"{batch - 1}\t1\n"),
+                (cf.REFRESH_IDS, 2): cf.completed("2\t1\n"),
+            },
+        )
+        result = cf.run_main(["--album", str(folder)], cf.wiring(music))
+        self.assertEqual(result.code, _PARTIAL)
+        calls = music.args_of(cf.REFRESH_IDS)
+        self.assertEqual([len(args) // 2 for args in calls], [batch, 3])
+        self.assertIn(f"{folder}: refreshed {batch + 1}, stale 2\n", result.stdout)
+
+    def test_a_timeout_on_a_later_chunk_marks_the_album_maybe_partly_refreshed(
+        self,
+    ) -> None:
+        batch = amr.refresh_run.REFRESH_IDS_BATCH
+        folder, tracks = self._big_album(batch + 2)
+        music = cf.FakeMusic(tracks=tracks, answers={(cf.REFRESH_IDS, 2): cf.killed()})
+        result = cf.run_main(["--album", str(folder)], cf.wiring(music))
+        self.assertEqual(result.code, _PARTIAL)
+        self.assertEqual(music.kinds().count(cf.REFRESH_IDS), 2)
+        self.assertIn(f"{folder}: stopped (may be partly refreshed)\n", result.stdout)
+
+    def test_a_later_chunk_failure_preserves_prior_refreshed_and_stale_counts(
+        self,
+    ) -> None:
+        batch = amr.refresh_run.REFRESH_IDS_BATCH
+        folder, tracks = self._big_album(batch + 3)
+        music = cf.FakeMusic(
+            tracks=tracks,
+            answers={
+                (cf.REFRESH_IDS, 1): cf.completed(f"{batch - 1}\t1\n"),
+                (cf.REFRESH_IDS, 2): cf.completed(
+                    "", returncode=1, stderr="execution error: boom (-1700)"
+                ),
+            },
+        )
+        result = cf.run_main(["--album", str(folder)], cf.wiring(music))
+        self.assertEqual(result.code, _PARTIAL)
+        self.assertIn(
+            f"{folder}: error: execution error: boom (-1700)\n", result.stdout
+        )
+        self.assertIn(
+            f"total: refreshed {batch - 1}, not in Music 0, stale 1, errors 1, stopped 0",
+            result.stdout,
+        )
+
+    def test_refresh_albums_preserves_counts_on_partial_chunk_failure(self) -> None:
+        batch = amr.refresh_run.REFRESH_IDS_BATCH
+        mp3s = tuple(
+            amr.refresh_core.Mp3(Path(f"/album/{i:02d}.mp3"), (1, i), ())
+            for i in range(1, batch + 4)
+        )
+        group = amr.refresh_core.AlbumGroup(Path("/album"), mp3s, ("Album",))
+        rows = (
+            "\n".join(
+                f"{100 + i}\t{cf.pid(100 + i)}\t/album/{i:02d}.mp3"
+                for i in range(1, batch + 4)
+            )
+            + "\n"
+        )
+        calls: list[list[str]] = []
+
+        def fake_run(
+            argv: list[str], _timeout: float
+        ) -> music_calls.subprocess.CompletedProcess[str]:
+            calls.append(list(argv))
+            if argv[2] == music_calls.LOOKUP_SCRIPT:
+                return cf.completed(rows)
+            if len(calls) == 2:
+                return cf.completed(f"{batch - 1}\t1\n")
+            return cf.completed(
+                "", returncode=1, stderr="execution error: boom (-1700)\n"
+            )
+
+        def fake_stat(path: str | os.PathLike[str]) -> os.stat_result:
+            idx = int(Path(path).stem)
+            return os.stat_result((0o100644, idx, 1, 1, 0, 0, 0, 0, 0, 0))
+
+        seams = amr.refresh_run.Seams(fake_run, fake_stat, lambda _line: None)
+        run = amr.refresh_run.refresh_albums((group,), seams, dry_run=False)
+        self.assertEqual(len(run.albums), 1)
+        outcome = run.albums[0]
+        self.assertEqual(outcome.refreshed, batch - 1)
+        self.assertEqual(outcome.stale, 1)
+        self.assertEqual(outcome.error, "execution error: boom (-1700)")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,8 @@ extension AdditionalInfo {
       field(.durationPlayedMs, \.durationPlayedMs), field(.lsSource, \.lsSource),
       field(.lsMediaType, \.lsMediaType), field(.lsFilePath, \.lsFilePath),
       field(.lsPersistentID, \.lsPersistentID), field(.lsCatalogID, \.lsCatalogID),
+      field(.lsCatalogProvider, \.lsCatalogProvider), field(.lsArtworkUrl, \.lsArtworkUrl),
+      field(.lsDevice, \.lsDevice), field(.lsDeviceType, \.lsDeviceType),
       field(.lsPlayID, \.lsPlayID), field(.lsAlbumArtist, \.lsAlbumArtist),
       field(.lsDiscNumber, \.lsDiscNumber), field(.lsGenre, \.lsGenre), field(.lsYear, \.lsYear),
       field(.lsComposer, \.lsComposer), field(.lsTrackCount, \.lsTrackCount),

@@ -16,6 +16,7 @@ Import-only and private to status_page_kit, which re-exports every public name h
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Final, Literal
@@ -24,6 +25,10 @@ from spk_style import check_key, policy
 
 #: What ends a style element; a style block holding it is refused.
 _STYLE_END: Final = "</style"
+#: Valid HTML element name (lowercase ASCII letters, digits, and hyphens).
+_TAG_NAME: Final = re.compile(r"^[a-z][a-z0-9-]*$")
+#: Allowed CSS classes for `item()`, including caller-styled ``unknown`` items.
+_ITEM_CLASSES: Final = frozenset({"ok", "warn", "bad", "info", "finding", "unknown"})
 
 #: A tab badge's tone: plain, amber when something needs a look, or blue when what it
 #: counts is only findings (something found, neither an error nor a warning).
@@ -43,7 +48,12 @@ def esc(value: str) -> str:
 
 
 def el(tag: str, body: str, cls: str | None = None) -> str:
-    """Element *tag* around *body* (already markup), with an optional class."""
+    """Element *tag* around *body* (already markup), with an optional class.
+
+    :raises ValueError: *tag* is not a valid lowercase HTML tag name.
+    """
+    if _TAG_NAME.fullmatch(tag) is None:
+        raise ValueError(f"not a valid HTML tag: {tag!r}")
     attr = f' class="{esc(cls)}"' if cls else ""
     return f"<{tag}{attr}>{body}</{tag}>"
 
@@ -74,7 +84,14 @@ def empty(words: str) -> str:
 
 
 def item(cls: str, label: str, target: str | None, text: str, when: str) -> str:
-    """One list item: a kind pill, the bold target, the text and the time, all escaped."""
+    """One list item: a kind pill, the bold target, the text and the time, all escaped.
+
+    *cls* must be one of ``ok``, ``warn``, ``bad``, ``info``, ``finding``, or ``unknown``.
+
+    :raises ValueError: *cls* is not in the allowlisted item classes.
+    """
+    if cls not in _ITEM_CLASSES:
+        raise ValueError(f"not an item class: {cls!r}")
     who = el("b", esc(target)) + " " if target is not None else ""
     parts = (
         el("span", esc(label), "kind"),
@@ -87,17 +104,21 @@ def item(cls: str, label: str, target: str | None, text: str, when: str) -> str:
 def head(title: str, style: str) -> str:
     """The document head: charset, policy, referrer, viewport, *title* and the style block.
 
+    Normalizes CR/CRLF line endings in *style* to LF before hashing and embedding so
+    the CSP hash matches what HTML parsers compute.
+
     :raises ValueError: *style* holds ``</style``, which would end the element early.
     """
-    if _STYLE_END in style.lower():
+    normalized = style.replace("\r\n", "\n").replace("\r", "\n")
+    if _STYLE_END in normalized.lower():
         raise ValueError("a style block may not hold </style")
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{policy(style)}">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{policy(normalized)}">\n'
         '<meta name="referrer" content="no-referrer">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{esc(title)}</title>\n<style>{style}</style>\n</head>\n"
+        f"<title>{esc(title)}</title>\n<style>{normalized}</style>\n</head>\n"
     )
 
 

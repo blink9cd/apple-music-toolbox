@@ -11,8 +11,8 @@ with ``<samples>`` filled in.
 
 from __future__ import annotations
 
+import ast
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -34,9 +34,17 @@ _README = _SAMPLES / "README.md"
 _FAKE = _SAMPLES / "fake_bin" / "osascript"
 #: The guard each command line opens with: the fake must be here, or nothing runs.
 _GUARD = "test -x fake_bin/osascript"
-#: How the running line starts after its guard, and as the shell splits it after that.
-_PATH_PREFIX = f'{_GUARD} && PATH="$PWD/fake_bin:$PATH"'
-_PREFIX = ("python", "../library_audit.py")
+#: The Wiring.run injection preamble shared by both sample commands.
+_INJECT_PREFIX = (
+    f'{_GUARD} && python -c \'import dataclasses, pathlib, sys; sys.path.insert(0, ".."); '
+    "import library_audit, bounded_run; "
+    'fake = str(pathlib.Path("fake_bin/osascript").resolve()); '
+    "w = library_audit.real_wiring(); "
+    "run = lambda a, t: bounded_run.run_bounded("
+    '[fake, *a[1:]] if a and a[0] == "/usr/bin/osascript" else a, timeout=t); '
+    "sys.exit(library_audit.main("
+)
+_INJECT_SUFFIX = ", wiring=dataclasses.replace(w, run=run)))'"
 _PLACEHOLDER = "<samples>"
 #: What the guard says when the command is run from the wrong folder.
 _WRONG_FOLDER = "run this from the samples folder"
@@ -47,12 +55,12 @@ _GUARD_TIMEOUT_S = 30
 
 COMMAND = f"""\
 {_GUARD} || echo "{_WRONG_FOLDER}: fake_bin/osascript is not here" >&2
-{_PATH_PREFIX} python ../library_audit.py --library library
+{_INJECT_PREFIX}["--library", "library"]{_INJECT_SUFFIX}
 """
 #: Where the HTML run writes its page: outside any repository, as --report requires.
 _HTML_TARGET = '"${TMPDIR:-/tmp}/library_audit_sample.html"'
 HTML_COMMAND = f"""\
-{_PATH_PREFIX} python ../library_audit.py --library library --format html --report {_HTML_TARGET}
+{_INJECT_PREFIX}["--library", "library", "--format", "html", "--report", sys.argv[1]]{_INJECT_SUFFIX} {_HTML_TARGET}
 """
 
 _QUARTET = "<samples>/library/The Invented Quartet/Placeholder Album"
@@ -143,12 +151,13 @@ class SamplesTest(unittest.TestCase):
         names a shell variable the in-process run cannot expand.
         """
         running = command.splitlines()[-1]
-        if report is not None:
-            running = running.replace(_HTML_TARGET, shlex.quote(str(report)))
-        self.assertTrue(running.startswith(_PATH_PREFIX + " "))
+        self.assertTrue(running.startswith(_INJECT_PREFIX))
         self.assertTrue((_SAMPLES / "fake_bin" / "osascript").is_file())
-        words = shlex.split(running[len(_PATH_PREFIX) :])
-        self.assertEqual(tuple(words[: len(_PREFIX)]), _PREFIX)
+        tail = running[len(_INJECT_PREFIX) :]
+        suffix_pos = tail.index(_INJECT_SUFFIX)
+        raw_argv = tail[:suffix_pos].replace("sys.argv[1]", repr(str(report)))
+        words = ast.literal_eval(raw_argv)
+        self.assertIsInstance(words, list)
         seams = la.Wiring(
             run=_fake_osascript,
             stat=os.stat,
@@ -158,7 +167,7 @@ class SamplesTest(unittest.TestCase):
             access=os.access,
             decode=af.never_decode,
         )
-        return af.run_main(words[len(_PREFIX) :], seams)
+        return af.run_main(words, seams)
 
     def test_every_block_appears_in_the_readme_as_written(self) -> None:
         text = _README.read_text(encoding="utf-8")

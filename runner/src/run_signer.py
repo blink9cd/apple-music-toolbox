@@ -52,8 +52,9 @@ def _read_record(host: Host, paths: RunPaths) -> bytes:
     """The record's bytes, up to one past the bound; Refused when absent or unreadable."""
     again = f"run {host.script.name} install again"
     try:
-        with paths.signer_record.open("rb") as record:
-            return record.read(MAX_RECORD_BYTES + 1)
+        return atomic_write.read_bytes_nofollow(
+            paths.signer_record, max_bytes=MAX_RECORD_BYTES + 1
+        ).data
     except FileNotFoundError:
         raise Refused(f"the app's signer was never recorded; {again}") from None
     except OSError as error:

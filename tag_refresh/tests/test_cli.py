@@ -281,6 +281,26 @@ class WiringTest(unittest.TestCase):
         with mock.patch.object(sys, "stdin", fake_stdin):
             self.assertEqual(amr.real_wiring().read_stdin(), b"/a.mp3\n")
 
+    def test_the_real_stdin_reader_caps_bytes(self) -> None:
+        oversized = b"x" * (amr.MAX_LIST_BYTES + 1)
+        fake_stdin = io.TextIOWrapper(io.BytesIO(oversized), encoding="utf-8")
+        with mock.patch.object(sys, "stdin", fake_stdin):
+            with self.assertRaises(amr._CannotStart):
+                amr.real_wiring().read_stdin()
+
+    def test_tracks_from_refuses_oversized_file(self) -> None:
+        import tempfile
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(amr, "MAX_LIST_BYTES", 8),
+        ):
+            big = Path(tmp) / "tracks.txt"
+            big.write_bytes(b"/a.mp3\n/b.mp3\n")
+            result = cf.run_main(["--tracks-from", str(big)], cf.wiring(cf.FakeMusic()))
+            self.assertEqual(result.code, _USAGE)
+            self.assertIn("cannot read the list file", result.stderr)
+
     def test_main_without_wiring_uses_the_real_one(self) -> None:
         seams = cf.wiring(cf.FakeMusic(), platform="linux")
         with mock.patch.object(amr, "real_wiring", return_value=seams) as real:

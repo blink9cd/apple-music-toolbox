@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import stat
 import subprocess
+import sys
 import unittest
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest import mock
 
 import _amt_fixtures as fx
 import _mk_fixtures as mkfx
@@ -58,7 +57,12 @@ class CollectStateTest(unittest.TestCase):
         return app
 
     def _install_all_plists(self) -> None:
-        for key in ("scrobbler_label", "curation_label", "backup_label"):
+        for key in (
+            "scrobbler_label",
+            "curation_label",
+            "backup_label",
+            "baseline_label",
+        ):
             self.kit.put_plist(self.kit.layout.extras[key])
 
     def _write_healthy_job_files(self) -> None:
@@ -136,6 +140,18 @@ class CollectStateTest(unittest.TestCase):
                 "line": "ok: 1 watched folder",
             },
         )
+        _write_json(
+            self.kit.home.joinpath(*amt_collect.BASELINE_CONFIG_REL),
+            {"hour": 7, "minute": 15, "max_age_days": 7},
+        )
+        _write_json(
+            self.kit.home.joinpath(*amt_collect.BASELINE_STATE_REL),
+            {"last_hash": "a" * 64, "last_success_at": 1797146110},
+        )
+        pending_dir = self.kit.home.joinpath(*amt_collect.BASELINE_PENDING_REL)
+        pending_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(pending_dir / "0001.json", {"tracks": []})
+        (pending_dir / "ignore.txt").write_text("x", encoding="utf-8", newline="\n")
 
     def test_all_jobs_and_runner_healthy(self) -> None:
         self._install_runner_bundle()
@@ -163,6 +179,10 @@ class CollectStateTest(unittest.TestCase):
                 return mkfx.done(argv, 0, out=json.dumps(payload) + "\n")
             if script == "curation_export.py":
                 return mkfx.done(argv, 0, out="ok: latest snapshot 2026-12-13\n")
+            if script == "play_count_baseline.py":
+                return mkfx.done(
+                    argv, 0, out="ok: last baseline submission 2026-12-13\n"
+                )
             return mkfx.done(argv, 0, out="ok: 1 watched folder downloaded\n")
 
         self._set_runner(handle)
@@ -175,7 +195,8 @@ class CollectStateTest(unittest.TestCase):
         jobs = state["jobs"]
         assert isinstance(jobs, list)
         self.assertEqual(
-            [j["id"] for j in jobs], ["scrobbler", "curation_export", "backup_check"]
+            [j["id"] for j in jobs],
+            ["scrobbler", "curation_export", "backup_check", "play_count_baseline"],
         )
         for job in jobs:
             self.assertEqual(job["verdict"], "healthy")
@@ -185,7 +206,11 @@ class CollectStateTest(unittest.TestCase):
         self.assertEqual(jobs[1]["schedule"], {"hour": 7, "minute": 0})
         self.assertEqual(len(jobs[1]["details"]["recent_snapshots"]), 2)
         self.assertEqual(jobs[2]["last_activity_at"], "2026-12-13T07:30:10Z")
-        self.assertEqual(timeouts, [amt_collect.COMMAND_TIMEOUT_S] * 4)
+        self.assertEqual(jobs[3]["schedule"], {"hour": 7, "minute": 15})
+        self.assertEqual(jobs[3]["last_activity_at"], "2026-12-13T07:15:10Z")
+        self.assertEqual(jobs[3]["details"]["max_age_days"], 7)
+        self.assertEqual(jobs[3]["details"]["pending_count"], 1)
+        self.assertEqual(timeouts, [120.0] * 5)
 
     def test_partial_install_marks_absent_jobs_not_installed(self) -> None:
         called: list[str] = []
@@ -219,11 +244,36 @@ class CollectStateTest(unittest.TestCase):
             del cwd, timeout
             script = Path(argv[1]).name
             if script == "runner.py":
-                return mkfx.done(argv, 1, out="NEEDS ATTENTION: signature mismatch\n")
+                return mkfx.done(
+                    argv,
+                    1,
+                    out=json.dumps(
+                        {
+                            "format": 1,
+                            "exit_code": 1,
+                            "verdict": "attention",
+                            "installed": True,
+                            "summary": "signature mismatch",
+                            "reasons": [
+                                {
+                                    "kind": "needs attention",
+                                    "text": "signature mismatch",
+                                    "cause": "runner: sig",
+                                },
+                                {
+                                    "kind": "needs attention",
+                                    "text": "earlier copy remains",
+                                    "cause": "runner: legacy",
+                                },
+                            ],
+                            "unchecked": [],
+                        }
+                    ),
+                )
             if script == "scrobbler.py":
                 return mkfx.done(argv, 0, out="{not valid json")
             if script == "curation_export.py":
-                raise subprocess.TimeoutExpired(argv, amt_collect.COMMAND_TIMEOUT_S)
+                raise subprocess.TimeoutExpired(argv, 120.0)
             return mkfx.done(argv, 1, out="1 offloaded file found\n")
 
         self._set_runner(handle)
@@ -231,18 +281,22 @@ class CollectStateTest(unittest.TestCase):
         runner = state["runner"]
         assert isinstance(runner, dict)
         self.assertTrue(runner["installed"] and not runner["healthy"])
+        self.assertEqual(
+            runner["reasons"], ["signature mismatch", "earlier copy remains"]
+        )
+        self.assertEqual(len(runner["problems"]), 2)
         jobs = state["jobs"]
         assert isinstance(jobs, list)
         self.assertEqual(jobs[0]["verdict"], "error")
         self.assertIn("malformed JSON", jobs[0]["summary"])
-        self.assertEqual(jobs[1]["verdict"], "error")
-        self.assertIn("timed out", jobs[1]["summary"])
+        self.assertTrue(jobs[1]["slow"])
+        self.assertIsNone(jobs[1]["answered_at"])
+        self.assertFalse(jobs[0]["slow"])
         self.assertEqual(jobs[2]["verdict"], "attention")
 
-    def test_runner_timeout_oserror_and_exit_2(self) -> None:
+    def test_runner_oserror_and_exit_2(self) -> None:
         self._install_runner_bundle()
         cases: tuple[tuple[object, bool, str], ...] = (
-            (subprocess.TimeoutExpired(["runner"], 15.0), True, "timed out"),
             (OSError("exec failed"), True, "could not run"),
             (mkfx.done(["runner"], 2, out="NOT INSTALLED\n"), False, "NOT INSTALLED"),
         )
@@ -263,7 +317,7 @@ class CollectStateTest(unittest.TestCase):
             self.assertEqual(runner["installed"], expected_installed)
             self.assertIn(word, runner["summary"])
 
-    def test_scrobbler_attention_error_oserror_timeout_and_not_installed(self) -> None:
+    def test_scrobbler_attention_cannot_judge_oserror_and_not_installed(self) -> None:
         self.kit.put_plist(self.kit.layout.extras["scrobbler_label"])
         cases: tuple[tuple[object, str], ...] = (
             (
@@ -314,7 +368,6 @@ class CollectStateTest(unittest.TestCase):
                 ),
                 "error",
             ),
-            (subprocess.TimeoutExpired(["scrob"], 15.0), "error"),
             (OSError("no such file"), "error"),
         )
         for outcome, expected_verdict in cases:
@@ -402,68 +455,7 @@ class CollectStateTest(unittest.TestCase):
         _write_json(curation_cfg, {"hour": 7, "minute": 0})
         self._collect()
 
-    def test_snapshot_scan_skips_symlinks_invalid_dates_and_oserrors(self) -> None:
-        curation_dir = self.kit.home / "curation-guard"
-        curation_dir.mkdir(parents=True)
-        outside = self.kit.home / "outside.json"
-        _write_json(outside, {"schema_version": 1})
-        (curation_dir / "music-curation-2026-12-14.json").symlink_to(outside)
-        (curation_dir / "music-curation-2026-02-30.json").write_text(
-            "{}", encoding="utf-8", newline="\n"
-        )
-        good = curation_dir / "music-curation-2026-12-13.json"
-        _write_json(good, {"schema_version": 1})
-        vanished = curation_dir / "music-curation-2026-12-12.json"
-        _write_json(vanished, {"schema_version": 1})
-
-        info, _ = amt_collect._scan_curation_snapshots(curation_dir, _NOW)
-        recent = info["recent_snapshots"]
-        assert isinstance(recent, list)
-        self.assertEqual(
-            [row["filename"] for row in recent],
-            ["music-curation-2026-12-13.json", "music-curation-2026-12-12.json"],
-        )
-
-        # Vanished entry during stat is skipped without aborting.
-        real_scandir = os.scandir
-
-        class _VanishingEntry:
-            def __init__(self, inner: os.DirEntry[str]) -> None:
-                self._inner = inner
-                self.name = inner.name
-                self.path = inner.path
-
-            def is_file(self, *, follow_symlinks: bool = True) -> bool:
-                return self._inner.is_file(follow_symlinks=follow_symlinks)
-
-            def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
-                if self.name == vanished.name:
-                    raise FileNotFoundError(self.path)
-                return self._inner.stat(follow_symlinks=follow_symlinks)
-
-        class _ScanCtx:
-            def __init__(self, path: Path) -> None:
-                self._ctx = real_scandir(path)
-
-            def __enter__(self) -> list[_VanishingEntry]:
-                return [_VanishingEntry(e) for e in self._ctx.__enter__()]
-
-            def __exit__(self, *args: object) -> None:
-                self._ctx.__exit__(None, None, None)
-
-        with mock.patch.object(os, "scandir", side_effect=_ScanCtx):
-            info2, _ = amt_collect._scan_curation_snapshots(curation_dir, _NOW)
-        self.assertEqual(info2["recent_snapshots"], [recent[0]])
-        with mock.patch.object(os, "scandir", side_effect=PermissionError("denied")):
-            self.assertEqual(
-                amt_collect._scan_curation_snapshots(curation_dir, _NOW), ({}, None)
-            )
-
-    def test_unix_to_iso_returns_none_for_non_finite_and_out_of_range(self) -> None:
-        for bad in (float("nan"), float("inf"), float("-inf"), 1e20, -1e20, 10**400):
-            with self.subTest(bad=bad):
-                self.assertIsNone(amt_collect._unix_to_iso(bad))
-
+    @unittest.skipIf(sys.platform == "win32", "a refresh takes a POSIX lock")
     def test_refresh_writes_state_html_and_build_record_atomically_0600(self) -> None:
         self._set_runner(lambda argv, cwd, timeout: mkfx.done(argv, 0))
         target = self.kit.home / "state-out"

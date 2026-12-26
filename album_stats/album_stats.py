@@ -53,7 +53,9 @@ import help_formatter
 import stdio_utf8
 from recently_added import (
     _MUSIC_TIMEOUT_SECONDS,
+    OSASCRIPT,
     Runner,
+    _music_is_running,
     _real_run,
 )
 
@@ -256,9 +258,11 @@ def album_facts(
     # interpolated into the script that becomes one. A NUL in either would otherwise
     # escape this never-raises contract as a traceback out of the caller's refresh.
     _validate_min_stars(min_stars)
+    if not _music_is_running(run, timeout):
+        return None
     try:
         script = _facts_script(artist, album, min_stars)
-        result = run(["osascript", "-e", script], timeout)
+        result = run([OSASCRIPT, "-e", script], timeout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if result.returncode != 0:

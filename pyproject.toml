@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apple-music-toolbox"
-version = "0.6.0"
+version = "0.7.0"
 description = "Tools for Apple Music on macOS: recently added albums, album stats, tag refresh, library and synced-iPhone audits, curation export, backup checks, a scrobbler and play-count baseline, a signed LaunchAgent runner, and a menu-bar tray"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -175,6 +175,7 @@ mypy_path = [
   # tests/ for its shared fake host (_mk_fixtures), and menubar's own src/ and tests/.
   "$MYPY_CONFIG_FILE_DIR/menubar_kit",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/status_report",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
   "$MYPY_CONFIG_FILE_DIR/status_page_kit",
   "$MYPY_CONFIG_FILE_DIR/status_page_kit/src",
@@ -277,5 +278,6 @@ env = [
   "SCROBBLER_LIVE",
   "SCROBBLER_REGOLD",
   "RUNNER_LIVE",
+  "PATH",
   "LAUNCHD_AGENT_LIVE",
 ]

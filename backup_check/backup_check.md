@@ -28,7 +28,7 @@ backup_check.py --mode {check,install,uninstall,status} [options]
 | `--path DIR` | none | Watched directory to scan for offloaded files and Time Machine exclusion (repeatable; `check` or `install` mode). |
 | `--use-config` | `false` | In `check` mode, load watched directories and `--max-backup-age-days` from `config.json` (mutually exclusive with `--path`). |
 | `--max-backup-age-days N` | `7` | Maximum age in days of the latest Time Machine backup before reporting attention (`0` skips `tmutil latestbackup`). |
-| `--format` | `text` | Output format for `check` mode: `text` (one-line summary) or `json`. |
+| `--format` | `text` | Output format for `check` and `status` modes: `text` (one-line summary) or `json`. |
 | `--record-status` | `false` | In `check` mode, atomically write the check verdict (`0600`) to `status.json` for `--mode status` (written for exit `0`, `1`, and `2`). |
 | `--max-status-age-days D` | `2` | Maximum age in days of `status.json` before `--mode status` reports stale (`install` mode). |
 | `--hour H` | `7` | Local hour (`0`-`23`) for the daily LaunchAgent (`install` mode). |
@@ -49,6 +49,35 @@ backup_check.py --mode {check,install,uninstall,status} [options]
 - To skip `tmutil latestbackup` altogether (checking only iCloud offloads, Time Machine
   exclusion, and configured destinations), pass `--max-backup-age-days 0` to `--mode check`
   or `--mode install`.
+
+## When the backup drive is not connected
+
+A portable drive spends time unplugged, so that alone is not a fault. `tmutil latestbackup`
+then exits `0`, prints nothing on stdout, and says `Failed to mount backup destination` on
+stderr, with `Domain=com.apple.backupd.ErrorDomain Code=18`. `backup_check` reads that exact
+answer, and no other code, as "backup drive not connected" and judges the age
+by the completed backup dates macOS keeps in `/Library/Preferences/com.apple.TimeMachine.plist`
+(`SnapshotDates` under each entry of `Destinations`):
+
+| Last recorded backup | Verdict |
+| --- | --- |
+| Within `--max-backup-age-days` | `0`; the line says the drive is not connected and gives the date and age. |
+| Older than that | `1`, naming both the missing drive and the backup's date and age. |
+| Unreadable, malformed, never recorded, or implausible (before 2007, or over a day ahead of the clock) | `2`, saying the drive is not connected and why the date could not be read. |
+
+- **Several destinations:** the newest date across all of them counts, because the question
+  is how old the most recent backup is, whichever drive holds it. One drive falling behind
+  while another stays current is therefore not reported.
+- **Time zones:** the preferences hold UTC and `tmutil` names backups in local time. The age
+  is computed between exact instants, and the date shown is local, at the offset in force on
+  the day of the backup, so a daylight saving change since then does not shift it.
+- **Full Disk Access:** without it macOS refuses the preferences file, even though its file
+  mode lets everyone read it. The reason then says to grant it.
+- **A drive that is attached but cannot be mounted** gives the same `tmutil` answer, so it
+  also reads as not connected. The age limit still catches it.
+- Any other answer `tmutil` gives without a timestamp stays a `2`. In `json` output,
+  `backup_drive_connected` is `false` in the first two cases, and `null` when no latest
+  backup was judged.
 
 ## Prerequisites and scheduled activation
 
@@ -85,11 +114,30 @@ backup_check.py --mode {check,install,uninstall,status} [options]
 | --- | --- |
 | `0` | Healthy, installed, or uninstalled. |
 | `1` | Needs attention: offloaded files present, watched folder excluded from Time Machine, no Time Machine destination configured, latest backup older than `--max-backup-age-days`, or runner allowlist mismatch in `status`. |
-| `2` | Cannot judge or cannot start: non-macOS, invalid arguments, missing or unreadable watched directory, Full Disk Access required for `tmutil latestbackup`, `tmutil` failure or timeout, or missing/stale `status.json` in `status`. |
+| `2` | Cannot judge or cannot start: non-macOS, invalid arguments, missing or unreadable watched directory, Full Disk Access required for `tmutil latestbackup`, a disconnected backup drive whose last backup date cannot be read, `tmutil` failure or timeout, or missing/stale `status.json` in `status`. |
+| `75` | `status` only: asking the runner app (`runner.py locate`) ran out of time, and nothing else is wrong. |
 | `130` | Interrupted (Ctrl-C). |
 
-Output lines and `status.json` contain only aggregate counts and summary reasons (under
-200 characters), never individual filenames from watched folders.
+`status` makes every check whatever the others find: the config, the runner, the last check's
+age, and what that check found. Its line is the first problem that decides the exit code, `2`
+before `1`, and a failed run's line ends with when that run finished, in UTC.
+
+`status --format json` prints every problem as one JSON object, in the shape of the
+scrobbler's `status --json`. Each of its `reasons` has a `cause`: a topic, and what names the
+fault. A check writes its problems and their causes to `status.json` as `problems`, so one that
+is unchanged from one daily run to the next keeps its cause. A problem that counts files or
+folders also has `causes`: for each one counted, the first 16 hex digits of the SHA-256 of its
+path, so one that takes another's place shows while the count stays the same. Over 500, only the
+count tells (`offloaded: 501 offloaded file(s)`). A backup that is too old is named by its date,
+not its age. Only a failed run that left no reasons, as from a check older than this, is named
+by its time. `unchecked` lists the topics nothing was learned about: the runner when its lookup
+ran late, and in the last check whatever it could not reach. The Apple Music Toolbox tray keeps
+an acknowledged problem quiet by both. It sends no one to a terminal, so where the text form
+names a command, the JSON's words say what to allow in System Settings or to reinstall the Runner
+from the Toolbox app; the causes are the same in both.
+
+Output lines and `status.json` contain only aggregate counts, summary reasons (under
+200 characters), and those digests, never individual filenames from watched folders.
 
 ## Tests and hand verification
 

@@ -3,21 +3,20 @@
 `gather_status` checks: the agent's plist (absent is "not installed", exit 2), the
 agent's launchd state, the installed app and its signature, any legacy copy left in the
 data folder, and the app's `status.json`. Each check adds rows and, when wrong, a reason:
-"needs attention" (exit 1), or "cannot judge" (exit 2, which outranks it).
+"needs attention" (exit 1), or "cannot judge" (exit 2, which outranks it). A launchctl or
+codesign call that only ran out of time is marked `timed_out`: alone it gives exit 75, and
+any other reason decides the code without it, by the shared `status_report`'s rule.
 
-`status.json` is rewritten every heartbeat (Unix seconds, null when unknown). A file that
-is missing, not a regular file (opened without blocking or following symlinks), over
-`STATUS_MAX_BYTES`, not JSON (Infinity, NaN, or too deeply nested), not an object, another
-format, or holding a wrong type or non-finite time needs attention. Every string is passed
-through `shown_text` (capped at `SHOWN_TEXT_MAX`, unprintables replaced). Attention also
-goes to: heartbeat > 90 s, denied Automation, a pending `automation_asked_at` >
-`PROMPT_LIMIT_S` (unless heartbeat is stale), refused plays, unrecoverable send errors,
-and a queued play > 1 hour old.
+A `status.json` that cannot be read (`scrob_status_file`) needs attention. So does a
+heartbeat > 90 s, denied Automation, a pending `automation_asked_at` > `PROMPT_LIMIT_S`
+(unless the heartbeat is stale), refused plays, an unrecoverable send error, and a queued
+play > 1 hour old. What an answer could not check is listed beside them (`scrob_topics`).
 
 `session_lines` is the session-start hook's view: nothing when the plist is absent, one
 line per reason otherwise with the home folder written as `$HOME`, and one line naming
 only the exception's type, never a traceback, when the check itself fails. Every
-launchctl and codesign call is clamped to what remains of `SESSION_BUDGET_S`.
+launchctl and codesign call is clamped to what remains of `SESSION_BUDGET_S`, and each
+launchctl call to the shorter session limit (`scrob_budget`).
 
 Entry point assumptions: imported by the scrobbler's modules, with `src/` and the shared
 libraries on `sys.path`.
@@ -25,35 +24,48 @@ libraries on `sys.path`.
 
 from __future__ import annotations
 
-import dataclasses
-import errno
-import json
-import math
-import os
-import stat
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 import app_location
 import launchd_agent
 import scrob_bundle
+import scrob_refused
+import scrob_topics
+import status_report
+from scrob_budget import Budget as Budget  # part of this module's surface
+from scrob_budget import budgeted, session_host
 from scrob_host import Host
 from scrob_layout import Layout, ScrobPaths
-from swgate_model import RunFn
+from scrob_status_file import AppStatus as AppStatus  # part of this module's surface
+from scrob_status_file import StatusFileError as StatusFileError
+from scrob_status_file import parse_app_status as parse_app_status
+from scrob_status_file import read_app_status as read_app_status
+
+# The reason, its kinds, and the exit codes are the ones every tray and listensmith share.
+from status_report import CANNOT_JUDGE as CANNOT_JUDGE
+from status_report import NEEDS_ATTENTION as NEEDS_ATTENTION
+from status_report import Reason as Reason
+from status_report import Row as Row
 
 if sys.platform == "win32":
-    # The status file is read without blocking, a POSIX open flag; this arm also lets a
-    # win32 type-check pass treat the POSIX names below as unreachable.
+    # The modules imported above refuse win32 themselves; this arm lets a win32 type-check
+    # treat the module below as unreachable.
     raise ImportError("the scrobbler needs macOS")  # pragma: only-on win32
 
-EXIT_HEALTHY, EXIT_ATTENTION, EXIT_CANNOT_JUDGE = 0, 1, 2
 SESSION_BUDGET_S: Final = 20.0
-#: The bound on the status check's one codesign call.
-VERIFY_TIMEOUT_S: Final = 10.0
+#: The whole time `status --json` may spend on its calls: under the 60 s the Listensmith
+#: Monitor gives the command, so a busy machine's answer still arrives and says what was late.
+#: The one launchctl call takes at most `scrob_budget.BUDGETED_CALL_TIMEOUT_S` (10 s), which
+#: leaves codesign 35 s.
+JSON_BUDGET_S: Final = 45.0
+#: The bound on the status check's one codesign call, which reads the whole bundle and so is
+#: slow on a busy machine.
+VERIFY_TIMEOUT_S: Final = 60.0
 #: The oldest heartbeat that is still healthy.
 HEARTBEAT_LIMIT_S: Final = 90.0
 #: The longest a request for Automation may wait and still be healthy. A grant or a denial
@@ -62,17 +74,6 @@ HEARTBEAT_LIMIT_S: Final = 90.0
 PROMPT_LIMIT_S: Final = 10.0
 #: The oldest queued play that is still healthy.
 QUEUE_LIMIT_S: Final = 3600.0
-#: The status.json format this reader understands.
-STATUS_FORMAT: Final = 1
-#: The largest status.json read: the app's report is a few hundred bytes.
-STATUS_MAX_BYTES: Final = 64 * 1024
-#: The most characters of any status.json string shown, the cut marked with an ellipsis.
-SHOWN_TEXT_MAX: Final = 120
-#: What stands in for a character that does not print.
-_UNPRINTABLE: Final = "?"
-_ELLIPSIS: Final = "…"
-NEEDS_ATTENTION: Final = "needs attention"
-CANNOT_JUDGE: Final = "cannot judge"
 HOME_TOKEN: Final = "$HOME"
 #: The command a session line points the reader at.
 DETAILS: Final = "scrobbler.py status"
@@ -84,102 +85,41 @@ _STUCK_ERRORS: Final = ("token refused", "queue unreadable", "queue unwritable")
 _STUCK_PREFIXES: Final = ("token unreadable: ", "config refused: ")
 _SECONDS_PER_MINUTE: Final = 60
 _NONE: Final = "none"
-#: The verdict line's words, by exit code; public so the JSON form uses the same ones.
-VERDICTS: Final = {
-    EXIT_HEALTHY: "HEALTHY",
-    EXIT_ATTENTION: "NEEDS ATTENTION",
-    EXIT_CANNOT_JUDGE: "CANNOT JUDGE",
-}
-
-Row = tuple[str, str]
-
-
-@dataclass(frozen=True)
-class Reason:
-    """One thing wrong: its kind ("needs attention" or "cannot judge") and its text."""
-
-    kind: str
-    text: str
+#: What an app's reader, who is never sent to a terminal, is told of an earlier copy.
+_LEGACY_PLAIN: Final = (
+    f"an earlier copy of {STEM}.app remains in its old folder; "
+    "use Retire Legacy in the Toolbox app"
+)
 
 
 @dataclass(frozen=True)
 class StatusReport:
-    """What status shows: the rows, then the reasons."""
+    """What status shows: the rows, then the reasons.
+
+    `causes` names the failure behind a reason, by the reason's text. A cause stays the same
+    while the failure lasts, and the next failure has another. `each` lists, for a reason that
+    counts failures, what names every one of them. `unchecked` holds the topics
+    (`scrob_topics`) nothing was learned about, so none of their causes is known to be over.
+    `partial` holds the texts of the reasons that left checks out, and `plain` what the JSON
+    says in place of a text that names a command.
+    """
 
     rows: tuple[Row, ...]
     reasons: tuple[Reason, ...]
+    causes: Mapping[str, str] = field(default_factory=dict)
+    each: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    unchecked: frozenset[str] = frozenset()
+    partial: frozenset[str] = frozenset()
+    plain: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def exit_code(self) -> int:
-        """2 when any reason cannot judge, else 1 when any needs attention, else 0."""
-        kinds = {reason.kind for reason in self.reasons}
-        if CANNOT_JUDGE in kinds:
-            return EXIT_CANNOT_JUDGE
-        return EXIT_ATTENTION if kinds else EXIT_HEALTHY
+        """`status_report`'s code: 2, 1, or 0, or 75 when only timeouts are wrong."""
+        return self.framed(STEM).exit_code
 
-
-@dataclass(frozen=True)
-class AppStatus:
-    """The fields of `status.json` this module reads."""
-
-    version: str | None
-    started_at: float | None
-    heartbeat_at: float | None
-    queue_backlog: int
-    oldest_queued_at: float | None
-    refused_count: int
-    last_queued_at: float | None
-    last_sent_at: float | None
-    last_send_error: str | None
-    automation_denied: bool
-    #: When the request for Automation still in flight began; None when none is.
-    automation_asked_at: float | None
-
-
-class StatusFileError(ValueError):
-    """status.json is missing, unreadable, or not the format this module reads."""
-
-
-class Budget:
-    """What remains of a time budget, read from a monotonic `clock`; None is unbounded."""
-
-    def __init__(self, clock: Callable[[], float], budget_s: float | None) -> None:
-        """Fix the deadline now, `budget_s` from the clock's reading."""
-        self.clock = clock
-        self.deadline = None if budget_s is None else clock() + budget_s
-
-    def timeout(self, limit: float) -> float:
-        """`limit`, clamped to what remains; zero or less once the budget is spent."""
-        if self.deadline is None:
-            return limit
-        return min(limit, self.deadline - self.clock())
-
-    def clamp_launchctl(self, run: launchd_agent.RunCmd) -> launchd_agent.RunCmd:
-        """The launchctl runner with each call's timeout clamped."""
-
-        def clamped(
-            argv: Sequence[str], timeout: float
-        ) -> subprocess.CompletedProcess[str]:
-            return run(argv, self._remaining(argv, timeout))
-
-        return clamped
-
-    def clamp(self, run: RunFn) -> RunFn:
-        """The tool runner with each call's timeout clamped."""
-
-        def clamped(
-            argv: Sequence[str], *, cwd: Path, timeout: float
-        ) -> subprocess.CompletedProcess[str]:
-            return run(argv, cwd=cwd, timeout=self._remaining(argv, timeout))
-
-        return clamped
-
-    def _remaining(self, argv: Sequence[str], timeout: float) -> float:
-        """What a call may take; TimeoutExpired, the call not started, when nothing is left."""
-        remaining = self.timeout(timeout)
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(list(argv), 0)
-        return remaining
+    def framed(self, tool: str) -> status_report.StatusReport:
+        """This report as the shared library's, for `tool`."""
+        return status_report.StatusReport(tool, self.rows, self.reasons)
 
 
 class _Found:
@@ -188,136 +128,49 @@ class _Found:
     def __init__(self) -> None:
         self.rows: list[Row] = []
         self.reasons: list[Reason] = []
+        self.causes: dict[str, str] = {}
+        self.each: dict[str, tuple[str, ...]] = {}
+        self.unchecked: set[str] = set()
+        self.partial: set[str] = set()
+        self.plain: dict[str, str] = {}
 
     def row(self, label: str, value: str, attention: str | None = None) -> None:
-        """Add a row, and a needs-attention reason when `attention` is given."""
+        """Add a row, and a needs-attention reason when `attention` is given.
+
+        A row that has one is labeled with its topic.
+        """
         self.rows.append((label, value))
         if attention is not None:
-            self.attention(attention)
+            self.attention(attention, scrob_topics.cause(label, value))
 
-    def attention(self, text: str) -> None:
-        """Add a needs-attention reason."""
+    def attention(self, text: str, cause: str | None = None) -> None:
+        """Add a needs-attention reason, with the `cause` that names its failure."""
         self.reasons.append(Reason(NEEDS_ATTENTION, text))
+        if cause is not None:
+            self.causes[text] = cause
 
-    def cannot(self, label: str, value: str, why: str) -> None:
-        """Add a row and a cannot-judge reason."""
-        self.rows.append((label, value))
-        self.reasons.append(Reason(CANNOT_JUDGE, why))
+    def cannot(
+        self, topic: str, value: str, why: str, *, timed_out: bool = False
+    ) -> None:
+        """Add a row and a cannot-judge reason for a `topic` that was not checked.
+
+        The reason is marked when the check only ran late.
+        """
+        self.rows.append((topic, value))
+        self.reasons.append(Reason(CANNOT_JUDGE, why, timed_out=timed_out))
+        self.unchecked.add(topic)
 
     def report(self) -> StatusReport:
         """Everything found."""
-        return StatusReport(tuple(self.rows), tuple(self.reasons))
-
-
-def _optional_number(document: dict[str, object], key: str) -> float | None:
-    """`key`'s value as seconds, or None; StatusFileError for any other type."""
-    value = document.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise StatusFileError(f"{key} is not a number")
-    if not math.isfinite(value):
-        raise StatusFileError(f"{key} is not a finite number")
-    return float(value)
-
-
-def _count(document: dict[str, object], key: str) -> int:
-    """`key`'s value as a whole count; StatusFileError when it is anything else."""
-    value = document.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise StatusFileError(f"{key} is not a whole number")
-    return value
-
-
-def _optional_text(document: dict[str, object], key: str) -> str | None:
-    """`key`'s value as text, or None; StatusFileError for any other type."""
-    value = document.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise StatusFileError(f"{key} is not text")
-    return shown_text(value)
-
-
-def parse_app_status(document: object) -> AppStatus:
-    """The fields of one status.json document; StatusFileError when it is not format 1."""
-    if not isinstance(document, dict):
-        raise StatusFileError("it cannot be read: it is not a JSON object")
-    if document.get("format") != STATUS_FORMAT:
-        raise StatusFileError(f"its format is not {STATUS_FORMAT}")
-    denied = document.get("automation_denied")
-    if not isinstance(denied, bool):
-        raise StatusFileError("automation_denied is not true or false")
-    return AppStatus(
-        version=_optional_text(document, "version"),
-        started_at=_optional_number(document, "started_at"),
-        heartbeat_at=_optional_number(document, "heartbeat_at"),
-        queue_backlog=_count(document, "queue_backlog"),
-        oldest_queued_at=_optional_number(document, "oldest_queued_at"),
-        refused_count=_count(document, "refused_count"),
-        last_queued_at=_optional_number(document, "last_queued_at"),
-        last_sent_at=_optional_number(document, "last_sent_at"),
-        last_send_error=_optional_text(document, "last_send_error"),
-        automation_denied=denied,
-        automation_asked_at=_optional_number(document, "automation_asked_at"),
-    )
-
-
-def shown_text(text: str) -> str:
-    """`text` safe to print on one line: unprintable characters replaced, and cut short."""
-    printable = "".join(c if c.isprintable() else _UNPRINTABLE for c in text)
-    if len(printable) <= SHOWN_TEXT_MAX:
-        return printable
-    return printable[: SHOWN_TEXT_MAX - len(_ELLIPSIS)] + _ELLIPSIS
-
-
-def _read_bounded(path: Path) -> bytes:
-    """The bytes of the regular file at `path`, refused when it is anything else or too big.
-
-    Opened without blocking and without following a symbolic link, then checked through
-    the open descriptor, so a FIFO, a device or a link is refused rather than read, and
-    the file checked is the file read.
-    """
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        raise StatusFileError("it is missing") from None
-    except OSError as error:
-        # O_NOFOLLOW fails a link at the path with ELOOP, a link to nothing included.
-        if error.errno == errno.ELOOP:
-            raise StatusFileError("it is a symbolic link, not a regular file") from None
-        raise StatusFileError(f"it cannot be read ({type(error).__name__})") from None
-    try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISREG(status.st_mode):
-            raise StatusFileError("it is not a regular file")
-        if status.st_size > STATUS_MAX_BYTES:
-            raise StatusFileError(f"it is too large ({status.st_size} bytes)")
-        return os.read(descriptor, STATUS_MAX_BYTES)
-    except OSError as error:
-        raise StatusFileError(f"it cannot be read ({type(error).__name__})") from None
-    finally:
-        os.close(descriptor)
-
-
-def _refuse_constant(name: str) -> object:
-    """The JSON parser's hook for Infinity, -Infinity and NaN, which no status.json holds."""
-    raise ValueError(f"{name} is not a JSON number")
-
-
-def read_app_status(path: Path) -> AppStatus:
-    """The app's status file at `path`; StatusFileError when missing or unreadable."""
-    raw = _read_bounded(path)
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise StatusFileError("it cannot be read (UnicodeDecodeError)") from None
-    try:
-        document = json.loads(text, parse_constant=_refuse_constant)
-    # RecursionError is how the parser reports nesting too deep to follow.
-    except (ValueError, RecursionError):
-        raise StatusFileError("it cannot be read: it is not JSON") from None
-    return parse_app_status(document)
+        return StatusReport(
+            tuple(self.rows),
+            tuple(self.reasons),
+            self.causes,
+            self.each,
+            frozenset(self.unchecked),
+            frozenset(self.partial),
+            self.plain,
+        )
 
 
 def age_text(at: float | None, now: float) -> str:
@@ -328,8 +181,13 @@ def age_text(at: float | None, now: float) -> str:
 
 
 def check_agent(found: _Found, host: Host, layout: Layout) -> None:
-    """The agent's row; absent needs attention, an unexpected answer cannot judge."""
-    state = launchd_agent.agent_state(host.launchctl, layout.launchd_label)
+    """The agent's row; absent needs attention, a late or unexpected answer cannot judge."""
+    reading = launchd_agent.print_service(host.launchctl, layout.launchd_label)
+    state = reading.state
+    if reading.timed_out:
+        why = "the agent was not checked: launchctl ran out of time"
+        found.cannot("agent", state.value, why, timed_out=True)
+        return
     if state is launchd_agent.AgentState.UNKNOWN:
         found.cannot("agent", state.value, "launchctl gave an unexpected answer")
         return
@@ -339,7 +197,10 @@ def check_agent(found: _Found, host: Host, layout: Layout) -> None:
 
 
 def check_app(found: _Found, host: Host, layout: Layout, paths: ScrobPaths) -> None:
-    """The app's row: missing, or failing its strict signature check, needs attention."""
+    """The app's row: missing, or failing its strict signature check, needs attention.
+
+    A codesign that ran late, or could not run, cannot judge.
+    """
     bundle = paths.app_bundle
     if not scrob_bundle.bundle_executable(bundle, layout).is_file():
         found.row("app", "missing", f"the app is missing: {bundle}")
@@ -350,7 +211,11 @@ def check_app(found: _Found, host: Host, layout: Layout, paths: ScrobPaths) -> N
             cwd=paths.data_dir,
             timeout=VERIFY_TIMEOUT_S,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        why = "the app was not checked: codesign ran out of time"
+        found.cannot("app", "unchecked", why, timed_out=True)
+        return
+    except OSError as error:
         found.cannot(
             "app", "unchecked", f"codesign could not run ({type(error).__name__})"
         )
@@ -383,13 +248,20 @@ def judge_app_status(
     beat = status.heartbeat_at
     stopped = beat is None or now - beat > HEARTBEAT_LIMIT_S
     if beat is None:
-        found.attention("the app has written no heartbeat")
+        found.attention(
+            "the app has written no heartbeat",
+            scrob_topics.cause(scrob_topics.HEARTBEAT, "never"),
+        )
     elif stopped:
-        found.attention(f"the app's heartbeat is {int(now - beat)} s old")
+        found.attention(
+            f"the app's heartbeat is {int(now - beat)} s old",
+            scrob_topics.cause(scrob_topics.HEARTBEAT, f"none since {int(beat)}"),
+        )
     if status.automation_denied:
         found.attention(
             "Automation of Music is denied: allow it in System Settings, Privacy & "
-            "Security, Automation"
+            "Security, Automation",
+            scrob_topics.cause(scrob_topics.AUTOMATION, "denied"),
         )
     # A stopped app's pending time is stale, and its heartbeat reason says what is wrong.
     # The app cannot tell an unanswered prompt from a Music that has hung (a stalled Music
@@ -398,30 +270,54 @@ def judge_app_status(
     if not stopped and asked is not None and now - asked > PROMPT_LIMIT_S:
         found.attention(
             f"Music has not answered for {int(now - asked)} s: a permission prompt may "
-            "be waiting on screen, or Music may be stuck (bring it to the front)"
+            "be waiting on screen, or Music may be stuck (bring it to the front)",
+            scrob_topics.cause(scrob_topics.MUSIC, f"no answer since {int(asked)}"),
         )
-    _judge_queue(found, status, paths, now)
+    _judge_refused(found, status, paths)
+    _judge_queue(found, status, now)
+    found.unchecked |= scrob_topics.unchecked(status, stopped=stopped)
 
 
-def _judge_queue(
-    found: _Found, status: AppStatus, paths: ScrobPaths, now: float
-) -> None:
-    """Reasons for refused plays, a stuck send error, and an old queued play."""
-    if status.refused_count > 0:
-        noun = "play" if status.refused_count == 1 else "plays"
-        found.attention(
-            f"{status.refused_count} {noun} the store refused wait in "
-            f"{paths.refused_dir}"
-        )
+def _judge_refused(found: _Found, status: AppStatus, paths: ScrobPaths) -> None:
+    """A reason for the refused plays, named by each refusal, or by their count.
+
+    The folder is counted, not the app's word: the app counts at its heartbeat, so its count
+    outlives a play that was set aside. Its word stands in for a folder it alone can list.
+    """
+    try:
+        count = len(scrob_refused.records(paths.refused_dir))
+    except OSError:
+        count = status.refused_count
+    # Over both folders, so setting the newest aside does not read as another refusal.
+    times, whole = scrob_refused.refusals(paths.refused_dir, paths.set_aside_dir)
+    if not whole:
+        found.unchecked.add(scrob_topics.REFUSED)
+    if count == 0:
+        return
+    noun = "play" if count == 1 else "plays"
+    text = f"{count} {noun} the store refused wait in {paths.refused_dir}"
+    # A reader that knows one cause alone gets the newest refusal.
+    newest = str(times[0]) if times else f"{count} {noun}"
+    found.attention(text, scrob_topics.cause(scrob_topics.REFUSED, newest))
+    if times:
+        found.each[text] = tuple(map(str, times))
+
+
+def _judge_queue(found: _Found, status: AppStatus, now: float) -> None:
+    """Reasons for a stuck send error, and for an old queued play."""
     stuck = _send_error_problem(status.last_send_error)
     if stuck is not None:
-        found.attention(stuck)
+        found.attention(
+            stuck, scrob_topics.cause(scrob_topics.SEND, str(status.last_send_error))
+        )
     oldest = status.oldest_queued_at
     if oldest is not None and now - oldest > QUEUE_LIMIT_S:
         minutes = int(now - oldest) // _SECONDS_PER_MINUTE
         found.attention(
             f"the oldest queued play is {minutes} minutes old (last send error: "
-            f"{status.last_send_error or _NONE})"
+            f"{status.last_send_error or _NONE})",
+            # Not the error: the app forgets it at a restart, and learns it again.
+            scrob_topics.cause(scrob_topics.QUEUE, f"stuck since {int(oldest)}"),
         )
 
 
@@ -430,17 +326,12 @@ def check_app_status(found: _Found, host: Host, paths: ScrobPaths) -> None:
     try:
         status = read_app_status(paths.status_file)
     except StatusFileError as error:
-        found.row("status file", "unreadable", f"the app's status file: {error}")
+        why = f"the app's status file: {error}"
+        found.row("status file", "unreadable", why)
+        found.partial.add(why)
+        found.unchecked |= scrob_topics.STATUS_FILE_TOPICS
         return
     judge_app_status(found, status, paths, host.now())
-
-
-def budgeted(host: Host, budget: Budget) -> Host:
-    """`host` with its launchctl and tool calls clamped to `budget`."""
-    launchctl = dataclasses.replace(
-        host.launchctl, run=budget.clamp_launchctl(host.launchctl.run)
-    )
-    return dataclasses.replace(host, launchctl=launchctl, run=budget.clamp(host.run))
 
 
 def gather_status(
@@ -463,14 +354,15 @@ def gather_status(
         )
         if legacy is not None:
             found.attention(legacy)
+            found.plain[legacy] = _LEGACY_PLAIN
     check_app_status(found, host, paths)
     return found.report()
 
 
 def format_lines(report: StatusReport) -> list[str]:
     """What `status` prints: the verdict, each reason, then the rows as a table."""
-    code = report.exit_code
-    lines = [f"{STEM}: {VERDICTS[code]} (exit {code})"]
+    framed = report.framed(STEM)
+    lines = [f"{STEM}: {framed.verdict.upper()} (exit {framed.exit_code})"]
     lines += [f"- {reason.kind}: {reason.text}" for reason in report.reasons]
     lines += ["", "| Item | State |", "| --- | --- |"]
     lines += [f"| {label} | {value} |" for label, value in report.rows]
@@ -487,7 +379,7 @@ def session_lines(host: Host, layout: Layout) -> list[str]:
     try:
         if not layout.paths(host.home).launch_agent_plist.exists():
             return []
-        report = gather_status(host, layout, budget_s=SESSION_BUDGET_S)
+        report = gather_status(session_host(host), layout, budget_s=SESSION_BUDGET_S)
         return [
             redact_home(
                 f"{STEM}: {reason.kind} -- {reason.text}; details: {DETAILS}", host.home

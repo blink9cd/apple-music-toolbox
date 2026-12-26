@@ -22,12 +22,27 @@ The ``is running`` probe is not here: the entry point asks it before either run 
 from __future__ import annotations
 
 import enum
+import functools
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import TypeVar
 
 import music_calls
 import refresh_core
 import refresh_match
+
+
+#: Maximum matched tracks sent to Music in a single `refresh_ids` call, so a large
+#: album folder never accumulates past the 35 s client call timeout under load.
+REFRESH_IDS_BATCH = 25
+
+#: Escalating wait intervals (seconds) polled with `music_calls.is_responsive` after a
+#: timeout before retrying once (~110 s total). Recovers from transient post-embed
+#: iCloud Drive / Music.app bursts without hanging on a locked session.
+RECOVERY_WAIT_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0, 45.0)
+
+_T = TypeVar("_T")
 
 
 class Stop(enum.Enum):
@@ -94,6 +109,7 @@ class AlbumOutcome:
     refreshed: int = 0
     stale: int = 0
     not_in_music: tuple[refresh_core.Mp3, ...] = ()
+    remaining: tuple[refresh_core.Mp3, ...] = ()
     unparsed: int = 0
     error: str | None = None
     stopped: bool = False
@@ -117,6 +133,58 @@ def _stop_of(error: music_calls.CallTimedOut | KeyboardInterrupt) -> tuple[Stop,
     return Stop.INTERRUPTED, ""
 
 
+def _music_still_running(seams: Seams) -> bool:
+    """True unless the tell-free probe confirms Music.app is not running or denied."""
+    try:
+        running = music_calls.is_running(run=seams.run)
+    except music_calls.CallFailed as error:
+        if (
+            music_calls.error_number(error.reason)
+            in music_calls.FATAL_AUTOMATION_ERRORS
+        ):
+            seams.progress("Music automation permission denied; not retrying")
+            return False
+        return True
+    except music_calls.MusicCallError:
+        return True
+    if not running:
+        seams.progress("Music is no longer running; not retrying")
+        return False
+    return True
+
+
+def _wait_until_responsive(seams: Seams) -> bool:
+    """Poll Music's ready probe across escalating waits; True once it answers."""
+    for delay in RECOVERY_WAIT_SECONDS:
+        if not _music_still_running(seams):
+            return False
+        seams.progress(
+            f"Music timed out; waiting {delay:g} s before checking responsiveness"
+        )
+        time.sleep(delay)
+        if not _music_still_running(seams):
+            return False
+        try:
+            ready = music_calls.is_responsive(run=seams.run, check_running=False)
+        except music_calls.CallFailed:
+            seams.progress("Music automation permission denied; not retrying")
+            return False
+        if ready:
+            seams.progress("Music is responsive again; retrying")
+            return True
+    return False
+
+
+def _with_retry(call: Callable[[], _T], seams: Seams) -> _T:
+    """Run *call*, retrying once after Music answers the ready probe on timeout."""
+    try:
+        return call()
+    except music_calls.CallTimedOut:
+        if not _wait_until_responsive(seams):
+            raise
+        return call()
+
+
 # --- The whole library -------------------------------------------------------------
 
 
@@ -129,7 +197,7 @@ def _count(seams: Seams) -> int | LibraryRun:
     """The library's file-track count, or the record of a run that ends at the count."""
     try:
         seams.progress("counting the file tracks")
-        return music_calls.count_file_tracks(run=seams.run)
+        return _with_retry(lambda: music_calls.count_file_tracks(run=seams.run), seams)
     except music_calls.CallFailed as error:
         return LibraryRun(None, 0, 0, (), error.reason, None, Stop.FINISHED, "")
     except (music_calls.CallTimedOut, KeyboardInterrupt) as error:
@@ -147,7 +215,12 @@ def _run_batches(
     for index, (first, last) in enumerate(ranges, start=1):
         seams.progress(f"batch {index}/{len(ranges)}: tracks {first}-{last}")
         try:
-            music_calls.refresh_range(first, last, run=seams.run)
+            _with_retry(
+                functools.partial(
+                    music_calls.refresh_range, first, last, run=seams.run
+                ),
+                seams,
+            )
         except music_calls.CallFailed as error:
             ended.append((first, last, error.reason))
         else:
@@ -173,7 +246,12 @@ def _library_of(
     return LibraryRun(total, batches, refreshed, failures, None, left, *why)
 
 
-def refresh_library(seams: Seams, *, dry_run: bool) -> LibraryRun:
+def refresh_library(
+    seams: Seams,
+    *,
+    dry_run: bool,
+    batch_size: int = refresh_core.BATCH_TRACKS,
+) -> LibraryRun:
     """Count the file tracks, then refresh them a batch at a time (only count, dry).
 
     A failed batch is recorded and the next one runs; a timeout or Ctrl-C, wherever it
@@ -182,7 +260,7 @@ def refresh_library(seams: Seams, *, dry_run: bool) -> LibraryRun:
     total = _count(seams)
     if isinstance(total, LibraryRun):
         return total
-    ranges = refresh_core.batch_ranges(total)
+    ranges = refresh_core.batch_ranges(total, size=batch_size)
     if dry_run:
         return LibraryRun(total, len(ranges), total, (), None, None, Stop.FINISHED, "")
     ended: list[_Batch] = []
@@ -226,22 +304,36 @@ def _refresh_album(
     """
     folder = str(group.folder)
     try:
-        reply = music_calls.lookup_by_albums(group.names, run=seams.run)
+        reply = _with_retry(
+            lambda: music_calls.lookup_by_albums(group.names, run=seams.run), seams
+        )
     except music_calls.CallFailed as error:
         return AlbumOutcome(folder, error=error.reason)
     parsed = refresh_match.parse_rows(reply)
     matches = refresh_match.match_tracks(parsed.rows, group.mp3s, stat=seams.stat)
     pairs = _pairs_of(matches)
-    found = AlbumOutcome(folder, len(pairs), 0, matches.not_in_music, parsed.unparsed)
+    found = AlbumOutcome(
+        folder, len(pairs), 0, matches.not_in_music, (), parsed.unparsed
+    )
     if dry_run:
         return found
     try:
-        # The outcome is built inside the try, so a Ctrl-C landing after the call
-        # returned still marks the folder as maybe refreshed, never as untouched.
-        counts = music_calls.refresh_ids(pairs, run=seams.run)
-        return replace(found, refreshed=counts.refreshed, stale=counts.stale)
+        # Refresh in bounded chunks so a large album folder cannot outlive the 35 s
+        # client kill; keep the outcome inside the try so a late Ctrl-C still marks
+        # the folder as maybe partly refreshed.
+        refreshed = 0
+        stale = 0
+        for start in range(0, len(pairs), REFRESH_IDS_BATCH):
+            chunk = pairs[start : start + REFRESH_IDS_BATCH]
+            counts = _with_retry(
+                functools.partial(music_calls.refresh_ids, chunk, run=seams.run),
+                seams,
+            )
+            refreshed += counts.refreshed
+            stale += counts.stale
+        return replace(found, refreshed=refreshed, stale=stale)
     except music_calls.CallFailed as error:
-        return replace(found, refreshed=0, error=error.reason)
+        return replace(found, refreshed=refreshed, stale=stale, error=error.reason)
     except (music_calls.CallTimedOut, KeyboardInterrupt) as error:
         raise _StoppedInRefresh(error) from error
 
@@ -258,7 +350,10 @@ def _albums_stopped(
 
     *partly* marks the first of them, the folder in hand, as maybe partly refreshed.
     """
-    stopped = [AlbumOutcome(str(group.folder), stopped=True) for group in left]
+    stopped = [
+        AlbumOutcome(str(group.folder), remaining=group.mp3s, stopped=True)
+        for group in left
+    ]
     if partly:
         stopped[0] = replace(stopped[0], partly=True)
     return AlbumsRun(tuple(done + stopped), mp3s, *why)

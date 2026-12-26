@@ -47,6 +47,9 @@ _HELP_GOLDENS = {
     "install": "help-install.txt",
     "uninstall": "help-uninstall.txt",
     "status": "help-status.txt",
+    "set-aside": "help-set-aside.txt",
+    "put-back": "help-put-back.txt",
+    "retry": "help-retry.txt",
 }
 
 
@@ -267,6 +270,9 @@ class OSErrorTest(CommandCase):
         ("install",),
         ("uninstall",),
         ("status",),
+        ("set-aside", "--all"),
+        ("put-back", "--all"),
+        ("retry", "--all"),
     )
 
     def assert_one_error_line(self, *argv: str) -> str:
@@ -338,7 +344,7 @@ class ParserTest(unittest.TestCase):
     def test_help_names_every_command_and_the_prerequisites(self) -> None:
         code, out, _ = _run("--help")
         self.assertEqual(code, 0)
-        for command in ("version", "build", "install", "uninstall", "status"):
+        for command in filter(None, _HELP_GOLDENS):
             self.assertIn(command, out)
         self.assertIn("Prerequisites", out)
 

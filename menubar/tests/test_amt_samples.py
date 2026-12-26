@@ -32,15 +32,15 @@ class SamplesTest(unittest.TestCase):
         self.assertEqual(set(doc), _SETTINGS_KEYS)
         self.assertEqual(doc["format"], amt_install.SETTINGS_FORMAT)
         self.assertIsInstance(doc["watch_paths"], list)
-        self.assertEqual(len(doc["watch_paths"]), 3)
+        self.assertEqual(len(doc["watch_paths"]), 4)
 
-    def test_sample_state_is_format_1_with_three_jobs(self) -> None:
+    def test_sample_state_is_format_1_with_four_jobs(self) -> None:
         doc = json.loads((_SAMPLES / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(set(doc), _STATE_KEYS)
         self.assertEqual(doc["format"], amt_collect.STATE_FORMAT)
         self.assertEqual(
             [job["id"] for job in doc["jobs"]],
-            ["scrobbler", "curation_export", "backup_check"],
+            ["scrobbler", "curation_export", "backup_check", "play_count_baseline"],
         )
 
     def test_sample_status_html_matches_rendered_sample_state(self) -> None:

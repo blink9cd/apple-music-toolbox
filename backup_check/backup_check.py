@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -45,8 +44,11 @@ sys.path += [
     )
 ]
 
-import backup_scan  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_folders  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_prefs  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_problems as bp  # noqa: E402 - import follows the sys.path bootstrap above
 import backup_schedule  # noqa: E402 - import follows the sys.path bootstrap above
+import backup_status  # noqa: E402 - import follows the sys.path bootstrap above
 import backup_tm  # noqa: E402 - import follows the sys.path bootstrap above
 import bounded_run  # noqa: E402 - import follows the sys.path bootstrap above
 import help_formatter  # noqa: E402 - import follows the sys.path bootstrap above
@@ -61,12 +63,6 @@ EXIT_ATTENTION: Final = 1
 EXIT_CANNOT: Final = 2
 EXIT_INTERRUPTED: Final = 130
 
-_FDA_GUIDANCE: Final = (
-    "tmutil latestbackup requires Full Disk Access "
-    "(grant Full Disk Access to your terminal or Apple Music Toolbox Runner.app, "
-    "or pass --max-backup-age-days 0)"
-)
-
 
 @dataclass(frozen=True)
 class Wiring:
@@ -75,11 +71,13 @@ class Wiring:
     run: backup_tm.Runner
     lstat: Callable[[Path], os.stat_result]
     now: Callable[[], datetime]
+    to_local: Callable[[datetime], datetime]
     stdout: TextIO
     stderr: TextIO
     platform: str
     config_path: Path
     status_path: Path
+    tm_prefs_path: Path
     agents_dir: Path
     runner_script: Path
     python_exe: Path
@@ -105,7 +103,10 @@ class _CheckOutcome:
     destinations_count: int
     latest_backup_at: str | None
     latest_backup_age_days: int | None
+    backup_drive_connected: bool | None
     max_backup_age_days: int
+    problems: tuple[bp.Problem, ...]
+    unchecked: tuple[str, ...]
 
 
 def _real_run(
@@ -126,11 +127,13 @@ def real_wiring() -> Wiring:
         run=_real_run,
         lstat=os.lstat,
         now=_local_now,
+        to_local=backup_tm.system_local,
         stdout=sys.stdout,
         stderr=sys.stderr,
         platform=sys.platform,
         config_path=backup_schedule.default_config_path(),
         status_path=backup_schedule.default_status_path(),
+        tm_prefs_path=backup_prefs.TM_PREFS_PATH,
         agents_dir=Path.home() / "Library" / "LaunchAgents",
         runner_script=RUNNER_SCRIPT,
         python_exe=Path(sys.executable),
@@ -153,7 +156,9 @@ Exit codes:
   1    needs attention (offloaded files, excluded folder, no destination, stale backup,
        or runner allowlist mismatch in status)
   2    cannot judge or start (non-macOS, invalid args, missing/unreadable folder, Full
-       Disk Access required, tmutil failure/timeout, or missing/stale status.json)
+       Disk Access required, tmutil failure/timeout, backup drive not connected with no
+       readable last backup date, or missing/stale status.json)
+  75   status only: asking the runner ran out of time, and nothing else is wrong
   130  interrupted (Ctrl-C)"""
 
 
@@ -173,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Watched directory (repeatable; check or install mode).",
     )  # fmt: skip
     parser.add_argument(
-        "--use-config", action="store_true", default=False,
+        "--use-config", action="store_true", default=None,
         help="In check mode, read paths and --max-backup-age-days from config.json "
         "(mutually exclusive with --path).",
     )  # fmt: skip
@@ -184,10 +189,10 @@ def build_parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     parser.add_argument(
         "--format", choices=FORMATS, default="text",
-        help="Output format for check mode.",
+        help="Output format for check and status modes.",
     )  # fmt: skip
     parser.add_argument(
-        "--record-status", action="store_true", default=False,
+        "--record-status", action="store_true", default=None,
         help="In check mode, write verdict atomically (mode 0600) to status.json.",
     )  # fmt: skip
     parser.add_argument(
@@ -204,7 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Local minute (0-59) for the daily LaunchAgent (install mode).",
     )  # fmt: skip
     parser.add_argument(
-        "--remove-config", action="store_true", default=False,
+        "--remove-config", action="store_true", default=None,
         help="In uninstall mode, also remove saved config.json and status.json.",
     )  # fmt: skip
     return parser
@@ -217,15 +222,6 @@ class _CannotStart(Exception):
 def _notice(stream: TextIO, text: str) -> None:
     """Write one escaped line to *stream*."""
     stdio_utf8.print_escaped(stdio_utf8.spell_unsafe(text), stream)
-
-
-def _one_line(text: str) -> str:
-    """Collapse whitespace and control chars into one line within ``STATUS_LINE_LIMIT``."""
-    cleaned = " ".join(
-        "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " " for ch in text).split()
-    )
-    limit = backup_schedule.STATUS_LINE_LIMIT
-    return cleaned[: limit - 3].rstrip() + "..." if len(cleaned) > limit else cleaned
 
 
 def _resolve_check_inputs(
@@ -253,105 +249,75 @@ def _evaluate_checks(
     paths: tuple[Path, ...], max_backup_age_days: int, checked_at: str, wiring: Wiring
 ) -> _CheckOutcome:
     """Run folder scans and Time Machine queries, returning a privacy-safe outcome."""
-    cannot_reasons: list[str] = []
-    attention_reasons: list[str] = []
-    files_scanned = dataless = placeholders = unreadable = excluded = destinations = 0
+    found = bp.Findings()
+    totals = backup_folders.FolderTotals()
+    destinations = 0
     latest: backup_tm.LatestBackup | None = None
 
-    missing = 0
-    symlinked = 0
-    for folder in paths:
-        try:
-            info = wiring.lstat(folder)
-        except OSError:
-            missing += 1
-            continue
-        if stat.S_ISLNK(info.st_mode):
-            symlinked += 1
-        elif not stat.S_ISDIR(info.st_mode):
-            missing += 1
-    if symlinked:
-        word = "directory" if symlinked == 1 else "directories"
-        cannot_reasons.append(f"{symlinked} watched {word} is a symbolic link")
-    if missing:
-        word = "directory" if missing == 1 else "directories"
-        cannot_reasons.append(f"{missing} watched {word} not found")
-    if not cannot_reasons:
-        for folder in paths:
-            try:
-                scan = backup_scan.scan_folder(folder, lstat=wiring.lstat)
-            except OSError:
-                cannot_reasons.append("folder scan failed")
-                continue
-            files_scanned += scan.files_scanned
-            dataless += scan.dataless_count
-            placeholders += scan.icloud_placeholder_count
-            unreadable += scan.unreadable_entries
-            try:
-                if backup_tm.check_excluded(folder, run=wiring.run):
-                    excluded += 1
-            except backup_tm.TmError as error:
-                cannot_reasons.append(f"Time Machine exclusion check failed: {error}")
+    backup_folders.check_roots(paths, found, lstat=wiring.lstat)
+    if not found.problems:
+        totals = backup_folders.scan_folders(
+            paths, found, lstat=wiring.lstat, run=wiring.run
+        )
 
         try:
             destinations = len(backup_tm.list_destinations(run=wiring.run))
             if destinations == 0:
-                attention_reasons.append("no Time Machine destination configured")
+                text = "no Time Machine destination configured"
+                found.attention(bp.DESTINATION, text)
         except backup_tm.TmError as error:
-            cannot_reasons.append(f"Time Machine destination check failed: {error}")
+            text = f"Time Machine destination check failed: {error}"
+            found.cannot(bp.DESTINATION, text)
 
         if max_backup_age_days > 0:
             try:
-                latest = backup_tm.latest_backup(now=wiring.now(), run=wiring.run)
+                latest = backup_tm.latest_backup(
+                    now=wiring.now(), run=wiring.run, to_local=wiring.to_local,
+                    read_last=lambda: backup_prefs.read_last_backup_date(
+                        wiring.tm_prefs_path
+                    ),
+                )  # fmt: skip
             except backup_tm.FdaRequiredError:
-                cannot_reasons.append(_FDA_GUIDANCE)
+                found.cannot(bp.LATEST, bp.FULL_DISK_ACCESS)
+            except backup_tm.DriveAbsentError as error:
+                found.cannot(bp.LATEST, str(error))
             except backup_tm.TmError as error:
-                cannot_reasons.append(
-                    f"Time Machine latest backup check failed: {error}"
-                )
+                text = f"Time Machine latest backup check failed: {error}"
+                found.cannot(bp.LATEST, text)
             else:
-                if latest.age_days > max_backup_age_days:
-                    attention_reasons.append(
-                        f"latest Time Machine backup is {latest.age_days}d old "
-                        f"(max {max_backup_age_days}d)"
-                    )
+                if stale := latest.stale_reason(max_backup_age_days):
+                    # Its own date, not its age: a day older is no new problem.
+                    day = f"stale since the backup of {latest.timestamp:%Y-%m-%d}"
+                    found.attention(bp.LATEST, stale, day)
 
-        if unreadable > 0:
-            word = "entry" if unreadable == 1 else "entries"
-            cannot_reasons.append(f"{unreadable} unreadable {word}")
-        if dataless + placeholders > 0:
-            attention_reasons.append(f"{dataless + placeholders} offloaded file(s)")
-        if excluded > 0:
-            attention_reasons.append(
-                f"{excluded} watched folder(s) excluded from Time Machine"
-            )
+        backup_folders.tell_counts(totals, found)
 
-    if cannot_reasons:
-        code, status, reasons = EXIT_CANNOT, "cannot_judge", cannot_reasons
-        summary = _one_line(f"cannot judge: {'; '.join(cannot_reasons)}")
-    elif attention_reasons:
-        code, status, reasons = EXIT_ATTENTION, "attention", attention_reasons
-        summary = _one_line(f"attention: {'; '.join(attention_reasons)}")
+    if reasons := found.texts(bp.CANNOT_JUDGE):
+        code, status = EXIT_CANNOT, "cannot_judge"
+        summary = backup_schedule.single_line(f"cannot judge: {'; '.join(reasons)}")
+    elif reasons := found.texts(bp.ATTENTION):
+        code, status = EXIT_ATTENTION, "attention"
+        summary = backup_schedule.single_line(f"attention: {'; '.join(reasons)}")
     else:
-        code, status, reasons = EXIT_OK, "ok", []
-        tail = (
-            f"last backup {latest.age_days}d ago"
-            if latest is not None
-            else "latest backup check disabled"
-        )
-        summary = _one_line(
-            f"ok: {len(paths)} folder(s), {files_scanned} file(s), 0 offloaded, {tail}"
+        code, status = EXIT_OK, "ok"
+        tail = latest.describe_age() if latest else "latest backup check disabled"
+        summary = backup_schedule.single_line(
+            f"ok: {len(paths)} folder(s), {totals.files_scanned} file(s), 0 offloaded, {tail}"
         )
 
     return _CheckOutcome(
         checked_at=checked_at, exit_code=code, status=status, summary=summary,
-        reasons=reasons, folders_checked=len(paths), files_scanned=files_scanned,
-        dataless_count=dataless, icloud_placeholder_count=placeholders,
-        unreadable_entries=unreadable, excluded_folders=excluded,
+        reasons=reasons, folders_checked=len(paths), files_scanned=totals.files_scanned,
+        dataless_count=totals.dataless,
+        icloud_placeholder_count=totals.placeholders,
+        unreadable_entries=totals.unreadable,
+        excluded_folders=len(totals.excluded_ids),
         destinations_count=destinations,
         latest_backup_at=latest.timestamp.isoformat() if latest is not None else None,
         latest_backup_age_days=latest.age_days if latest is not None else None,
+        backup_drive_connected=latest.connected if latest is not None else None,
         max_backup_age_days=max_backup_age_days,
+        problems=tuple(found.problems), unchecked=tuple(sorted(found.unchecked)),
     )  # fmt: skip
 
 
@@ -369,6 +335,8 @@ def _run_check(args: argparse.Namespace, wiring: Wiring) -> int:
                     checked_at=checked_at,
                     exit_code=outcome.exit_code,
                     line=outcome.summary,
+                    problems=outcome.problems,
+                    unchecked=outcome.unchecked,
                 ),
             )
         except backup_schedule.ScheduleError as error:
@@ -415,7 +383,7 @@ def _run_uninstall(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
     try:
         backup_schedule.uninstall_schedule(
             config_path=wiring.config_path, status_path=wiring.status_path,
-            agents_dir=wiring.agents_dir, remove_config=args.remove_config,
+            agents_dir=wiring.agents_dir, remove_config=bool(args.remove_config),
             run_launchctl=wiring.launchctl_factory(),
         )  # fmt: skip
     except backup_schedule.ScheduleError as error:
@@ -424,8 +392,8 @@ def _run_uninstall(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
     return EXIT_OK
 
 
-def _run_status(wiring: Wiring) -> int:
-    """Execute ``--mode status``, print one stdout line, and return its exit code."""
+def _run_status(args: argparse.Namespace, wiring: Wiring) -> int:
+    """Execute ``--mode status``, print one line or JSON object, and return its code."""
 
     def _check_runner() -> str | None:
         try:
@@ -433,17 +401,22 @@ def _run_status(wiring: Wiring) -> int:
                 wiring.runner_script, wiring.python_exe, wiring.script_path,
                 run=wiring.run,
             )  # fmt: skip
+        except backup_schedule.RunnerTimeout:
+            raise
         except backup_schedule.ScheduleError as error:
             return str(error)
         return None
 
-    result = backup_schedule.evaluate_status(
+    result = backup_status.evaluate_status(
         config_path=wiring.config_path,
         status_path=wiring.status_path,
         now=wiring.now(),
         check_runner=_check_runner,
     )
-    _notice(wiring.stdout, result.line)
+    if args.format == "json":
+        wiring.stdout.write(backup_status.report_json(result) + "\n")
+    else:
+        _notice(wiring.stdout, result.line)
     return result.exit_code
 
 
@@ -468,7 +441,7 @@ def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> 
             return _run_install(args, active, prog)
         if args.mode == "uninstall":
             return _run_uninstall(args, active, prog)
-        return _run_status(active)
+        return _run_status(args, active)
     except _CannotStart as refusal:
         _notice(active.stderr, f"{prog}: {refusal}")
         return EXIT_CANNOT

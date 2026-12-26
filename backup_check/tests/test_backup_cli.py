@@ -141,6 +141,7 @@ class CliTestBase(unittest.TestCase):
         self.runner_exe.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
         self.config_path = self.root / "state" / "config.json"
         self.status_path = self.root / "state" / "status.json"
+        self.tm_prefs_path = self.root / "tm-prefs.plist"
         self.agents_dir = self.root / "LaunchAgents"
         self.agents_dir.mkdir()
         self.stdout = io.StringIO()
@@ -163,11 +164,13 @@ class CliTestBase(unittest.TestCase):
             run=run or _make_tm_runner(runner_exe=self.runner_exe),
             lstat=lstat,
             now=lambda: now,
+            to_local=lambda instant: instant.astimezone(UTC),
             stdout=self.stdout,
             stderr=self.stderr,
             platform=platform,
             config_path=self.config_path,
             status_path=self.status_path,
+            tm_prefs_path=self.tm_prefs_path,
             agents_dir=self.agents_dir,
             runner_script=self.root / "runner.py",
             python_exe=Path(sys.executable),
@@ -335,6 +338,10 @@ class CheckModeTest(CliTestBase):
             self.assertIn("folder scan failed", self.stdout.getvalue())
 
     def test_use_config_and_argument_errors(self) -> None:
+        parser = bc.build_parser()
+        self.assertNotIn("(default: False)", parser.format_help())
+        d = parser.parse_args([])
+        self.assertEqual((d.use_config, d.record_status, d.remove_config), (None,) * 3)
         backup_schedule.save_config(
             self.config_path,
             backup_schedule.ScheduleConfig(paths=(self.lib,), max_backup_age_days=0),
@@ -443,6 +450,10 @@ class ScheduleAndPlatformTest(CliTestBase):
 
         backup_schedule.save_config(
             self.config_path, backup_schedule.ScheduleConfig(paths=(self.lib,))
+        )
+        backup_schedule.save_status(
+            self.status_path,
+            backup_schedule.RecordedStatus("2026-12-13T07:30:00Z", 0, "ok: invented"),
         )
         self.stdout = io.StringIO()
         code = bc.main(

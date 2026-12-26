@@ -7,19 +7,23 @@ import Testing
 /// instead. The types check structure (keys, value types, enums and which record a key
 /// belongs to); bounds, patterns and the rules tying one key to another stay the schema's.
 private let leftToTheSchema: [String: String] = [
+  "bad-device-whitespace.json": "ls_device's trimmed-text pattern",
   "both-durations.json": "duration and duration_ms are mutually exclusive",
   "both-played-durations.json": "duration_played and duration_played_ms are mutually exclusive",
   "bpm-zero.json": "ls_bpm's minimum",
+  "catalog-provider-without-catalog-source.json": "ls_catalog_provider requires catalog source",
   "catalog-without-id.json": "a catalog source requires ls_catalog_id",
   "listened-at-too-early.json": "listened_at's minimum",
   "local-file-without-path.json": "a local-file source requires ls_file_path",
   "missing-client-version.json": "additional_info's required keys",
   "missing-seconds-heard.json": "a listen requires duration_played or duration_played_ms",
+  "non-https-artwork-url.json": "ls_artwork_url's https pattern",
   "piece-without-play-id.json": "ls_piece requires ls_play_id",
   "play-id-uppercase.json": "ls_play_id's pattern",
   "playing-now-without-position.json": "a now-playing item's required keys",
   "playing-now-zero-rate.json": "ls_rate's exclusive minimum",
   "single-with-two-listens.json": "a single submission's one-item payload",
+  "unknown-catalog-provider.json": "ls_catalog_provider's enum",
 ]
 
 @Test func everyInvalidSampleTheStructureCanSeeIsRefused() throws {
@@ -85,10 +89,26 @@ func aNullOnADefinedKeyIsRefused(splice: [String: String]) {
   #expect(throws: DecodingError.self) { try RecordCoding.decode(ListenRecord.self, from: data) }
 }
 
+@Test func aNowPlayingItemWithoutAdditionalInfoIsRefused() {
+  let data = Data(
+    #"{"listen_type":"playing_now","payload":[{"track_metadata":{"artist_name":"A","track_name":"T"}}]}"#
+      .utf8)
+  #expect(throws: DecodingError.self) { try RecordCoding.decode(NowPlayingRecord.self, from: data) }
+}
+
+@Test func aNullAdditionalInfoIsRefused() {
+  let text =
+    #"{"listen_type":"single","payload":[{"listened_at":1795000000,"#
+    + #""track_metadata":{"artist_name":"A","track_name":"T","additional_info":null}}]}"#
+  #expect(throws: DecodingError.self) {
+    try RecordCoding.decode(ListenRecord.self, from: Data(text.utf8))
+  }
+}
+
 @Test func aNullOnAPlainKeyIsKept() throws {
   let record = try RecordCoding.decode(
     ListenRecord.self, from: minimalListen(info: #","room":null"#))
-  #expect(record.payload.first?.trackMetadata.additionalInfo.otherInfo == ["room": .null])
+  #expect(record.payload.first?.trackMetadata.additionalInfo?.otherInfo == ["room": .null])
 }
 
 @Test(arguments: ["submission", "listen", "metadata"])

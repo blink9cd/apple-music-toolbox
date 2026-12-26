@@ -30,10 +30,11 @@ StatFn = Callable[[str], os.stat_result]
 #: A reader catches its own errors and returns None: nothing here guards the call.
 TagReader = Callable[[Path], str | None]
 
-#: Whole-library refresh batch size. Measured on a library of about 21,000 file tracks:
-#: one call refreshing tracks 101-600 took 4.04 s, about 8 ms a track,
-#: well inside the 30 s in-script bound, so the library takes about 3 minutes.
-BATCH_TRACKS = 500
+#: Default whole-library refresh batch size. Kept small enough that a single batch
+#: stays inside the 30 s AppleEvent bound even under heavy iCloud Drive write-back
+#: load (a 500-track batch timed out with -1712 right after bulk tag writes and
+#: kept Music busy for minutes finishing the abandoned event).
+BATCH_TRACKS = 100
 
 #: The source label of a ``--track`` problem.
 SOURCE_TRACK = "--track"

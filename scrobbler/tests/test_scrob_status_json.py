@@ -39,15 +39,14 @@ class ReportJsonTest(unittest.TestCase):
                 "summary": "healthy",
                 "rows": [["agent", "loaded"], ["backlog", "0"]],
                 "reasons": [],
+                "unchecked": [],
             },
         )
 
-    def test_the_worst_reason_sets_the_verdict_and_the_first_the_summary(
-        self,
-    ) -> None:
+    def test_the_worst_reason_sets_the_verdict_and_the_summary(self) -> None:
         made = scrob_status_json.report_json(_report(_ATTENTION, _CANNOT))
         self.assertEqual((made["exit_code"], made["verdict"]), (2, "cannot judge"))
-        self.assertEqual(made["summary"], "invented attention")
+        self.assertEqual(made["summary"], "invented doubt")
         self.assertEqual(
             made["reasons"],
             [

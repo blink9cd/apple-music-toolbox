@@ -9,7 +9,8 @@ import SwiftUI
 /// fixed-width right-aligned column with monospaced digits. Each column truncates at its
 /// tail, so names, details, and times line up from row to row. A row with no time has no
 /// time column: its detail spans that width as well. A switched-off row has a
-/// hollow gray ring where the dot goes; the ring alone says off, so the row is not dimmed.
+/// hollow gray ring where the dot goes; the ring alone says off, so the row is not dimmed. A
+/// waiting row has a short gray dash there.
 /// Hovering shows `help`, or the full detail and time when there is none.
 public struct HealthRow: View {
   /// The name column's width, in points: a typical agent name, and "Site auto-publish".
@@ -64,17 +65,21 @@ public struct HealthRow: View {
 }
 
 /// A health row's dot, read aloud by its light's name: a filled dot, or for a switched-off
-/// row a hollow gray ring of the same size, so the names stay in line. Public so a tray's
-/// own views (a full-status window's section titles) draw the same dot as its menu rows.
+/// row a hollow gray ring, or for a waiting row a gray dash, of the same width, so the names
+/// stay in line. Public so a tray's own views (a full-status window's section titles) draw the
+/// same dot as its menu rows.
 public struct LightDot: View {
   /// The dot's diameter, in points.
   public static let diameter: CGFloat = 7
   /// The ring's stroke, in points.
   public static let ringWidth: CGFloat = 1
+  /// The waiting dash's thickness, in points.
+  public static let dashHeight: CGFloat = 2
 
   private let light: Light
 
-  /// The dot for `light`: green, orange, red, gray, blue, or a hollow gray ring for `.off`.
+  /// The dot for `light`: green, orange, red, gray, blue, a hollow gray ring for `.off`, or
+  /// a gray dash for `.waiting`.
   public init(light: Light) {
     self.light = light
   }
@@ -85,23 +90,25 @@ public struct LightDot: View {
       .accessibilityLabel(Text(verbatim: light.spokenName))
   }
 
-  /// The filled dot, or the ring for `.off`.
+  /// The filled dot, the ring for `.off`, or the dash for `.waiting`.
   @ViewBuilder private var shape: some View {
     if light == .off {
       Circle().strokeBorder(Color.gray, lineWidth: Self.ringWidth)
+    } else if light == .waiting {
+      Capsule().fill(color).frame(height: Self.dashHeight)
     } else {
       Circle().fill(color)
     }
   }
 
-  /// Green, orange, red, gray, or blue; the ring is drawn gray on its own.
+  /// Green, orange, red, gray, or blue; the ring and the dash are gray.
   private var color: Color {
     switch light {
     case .good: .green
     case .attention: .orange
     case .failed: .red
     case .finding: .blue
-    case .unknown, .off: .gray
+    case .unknown, .off, .waiting: .gray
     }
   }
 }

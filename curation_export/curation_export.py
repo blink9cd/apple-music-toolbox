@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -54,6 +55,7 @@ import curation_calls  # noqa: E402 - import follows the sys.path bootstrap abov
 import curation_map  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_rows  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_schedule  # noqa: E402 - import follows the sys.path bootstrap above
+import curation_status  # noqa: E402 - import follows the sys.path bootstrap above
 import curation_store  # noqa: E402 - import follows the sys.path bootstrap above
 import help_formatter  # noqa: E402 - import follows the sys.path bootstrap above
 import launchd_agent  # noqa: E402 - import follows the sys.path bootstrap above
@@ -65,6 +67,8 @@ import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
 _DARWIN: Final = "darwin"
 #: Supported CLI modes.
 MODES: Final = ("export", "install", "uninstall", "status")
+#: What status mode prints: one line, or one JSON object.
+FORMATS: Final = ("text", "json")
 #: Exit codes: ok, refused/attention, cannot start/run, interrupted.
 EXIT_OK: Final = 0
 EXIT_REFUSED: Final = 1
@@ -132,6 +136,7 @@ Exit codes:
   2    cannot start or run (non-macOS, invalid arguments, target inside a git tree,
        Music.app not running without --if-running, AppleScript failure or timeout,
        missing config, or write/launchd error)
+  75   status only: asking the runner ran out of time, and nothing else is wrong
   130  interrupted (Ctrl-C)"""
 
 
@@ -150,6 +155,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Operation to perform.",
     )
     parser.add_argument(
+        "--format",
+        choices=FORMATS,
+        default="text",
+        help="Output format for status mode.",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=None,
@@ -166,9 +177,16 @@ def build_parser() -> argparse.ArgumentParser:
         "install mode; refused inside a git working tree).",
     )
     parser.add_argument(
+        "--use-config",
+        action="store_true",
+        default=None,
+        help="In export mode, read --output-dir and --keep from config.json "
+        "(mutually exclusive with --output and --output-dir).",
+    )
+    parser.add_argument(
         "--if-running",
         action="store_true",
-        default=False,
+        default=None,
         help=(
             "In export mode, print a one-line notice to stderr and exit 0 "
             "when Music.app is not running."
@@ -205,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--remove-config",
         action="store_true",
-        default=False,
+        default=None,
         help="In uninstall mode, also remove the saved schedule config file.",
     )
     return parser
@@ -239,35 +257,6 @@ def _asking(stage: str) -> Iterator[None]:
         yield
     except music_calls.MusicCallError as error:
         raise _failed_call(stage, error) from None
-
-
-def _validate_export_target(
-    args: argparse.Namespace,
-) -> tuple[Path | None, Path | None]:
-    """Validate ``--output`` / ``--output-dir`` before contacting Music.app."""
-    if (args.output is None) == (args.output_dir is None):
-        raise _CannotStart(
-            "export mode requires exactly one of --output or --output-dir"
-        )
-    if args.output is not None:
-        target = Path(os.path.abspath(args.output))
-        if os.path.lexists(target):
-            raise _CannotStart(f"--output {target} already exists")
-        reason = report_file.refusal(target)
-        if reason is not None:
-            raise _CannotStart(f"--output: {reason}")
-        return target, None
-    if args.keep < 0:
-        raise _CannotStart(f"--keep must be non-negative, got {args.keep}")
-    output_dir = Path(os.path.abspath(args.output_dir))
-    if not output_dir.is_dir():
-        raise _CannotStart(f"--output-dir {output_dir} is not a directory")
-    tree = report_file.working_tree_of(output_dir / ".probe")
-    if tree is not None:
-        raise _CannotStart(
-            f"--output-dir {output_dir} is inside git working tree {tree}"
-        )
-    return None, output_dir
 
 
 def _read_tracks(wiring: Wiring) -> tuple[curation_rows.RawTrack, ...]:
@@ -341,7 +330,16 @@ def _report_summary(stream: TextIO, summary: curation_map.ExportSummary) -> None
 
 def _run_export(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
     """Execute ``--mode export`` and return the process exit code."""
-    target, output_dir = _validate_export_target(args)
+    try:
+        target, output_dir, keep = curation_schedule.resolve_export_target(
+            use_config=bool(args.use_config),
+            output=args.output,
+            output_dir=args.output_dir,
+            keep=args.keep,
+            config_path=wiring.config_path,
+        )
+    except curation_schedule.ScheduleError as error:
+        raise _CannotStart(str(error)) from None
     with _asking("the probe"):
         running = music_calls.is_running(run=wiring.run)
     if not running:
@@ -362,7 +360,7 @@ def _run_export(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
         else:
             assert output_dir is not None
             curation_store.write_dated_snapshot(
-                output_dir, document, on_date=wiring.today(), keep=args.keep
+                output_dir, document, on_date=wiring.today(), keep=keep
             )
     except curation_store.StoreError as error:
         message = str(error)
@@ -412,7 +410,7 @@ def _run_uninstall(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
         curation_schedule.uninstall_schedule(
             config_path=wiring.config_path,
             agents_dir=wiring.agents_dir,
-            remove_config=args.remove_config,
+            remove_config=bool(args.remove_config),
             run_launchctl=wiring.launchctl_factory(),
         )
     except curation_schedule.ScheduleError as error:
@@ -421,27 +419,19 @@ def _run_uninstall(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
     return EXIT_OK
 
 
-def _run_status(wiring: Wiring) -> int:
-    """Execute ``--mode status``, print one stdout line, and return its exit code."""
-
-    def _check_runner() -> str | None:
-        try:
-            curation_schedule.locate_runner(
-                wiring.runner_script,
-                wiring.python_exe,
-                wiring.script_path,
-                run=wiring.run,
-            )
-        except curation_schedule.ScheduleError as error:
-            return str(error)
-        return None
-
-    result = curation_schedule.evaluate_status(
+def _run_status(args: argparse.Namespace, wiring: Wiring) -> int:
+    """Execute ``--mode status``, print one line or JSON object, and return its code."""
+    result = curation_status.evaluate_status(
         config_path=wiring.config_path,
         today=wiring.today(),
-        check_runner=_check_runner,
+        check_runner=curation_status.runner_check(
+            wiring.runner_script, wiring.python_exe, wiring.script_path, wiring.run
+        ),
     )
-    _notice(wiring.stdout, result.line)
+    if args.format == "json":
+        wiring.stdout.write(json.dumps(result.as_json()) + "\n")
+    else:
+        _notice(wiring.stdout, result.line)
     return result.exit_code
 
 
@@ -466,7 +456,7 @@ def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> 
             return _run_install(args, active, prog)
         if args.mode == "uninstall":
             return _run_uninstall(args, active, prog)
-        return _run_status(active)
+        return _run_status(args, active)
     except _CannotStart as refusal:
         _notice(active.stderr, f"{prog}: {refusal}")
         return EXIT_CANNOT

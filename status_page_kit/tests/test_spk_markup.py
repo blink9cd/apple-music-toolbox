@@ -99,6 +99,12 @@ class ElementTest(unittest.TestCase):
             '<div class="card"><p class="empty">None &lt;yet&gt;.</p></div>',
         )
 
+    def test_invalid_tag_is_refused(self) -> None:
+        for bad in ("", "DIV", "script>x", "p class=x", "1p", "-p"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                kit.el(bad, "x")
+        self.assertEqual(kit.el("x-card", "ok"), "<x-card>ok</x-card>")
+
 
 class TableTest(unittest.TestCase):
     """A table card: escaped headings, the numeric ones right-aligned, then the rows."""
@@ -130,6 +136,17 @@ class ItemTest(unittest.TestCase):
             '<span class="what">text</span><span class="when">time unknown</span></li>',
         )
 
+    def test_item_class_must_be_allowlisted(self) -> None:
+        for allowed in ("ok", "warn", "bad", "info", "finding", "unknown"):
+            with self.subTest(allowed=allowed):
+                self.assertIn(
+                    f'class="item {allowed}"',
+                    kit.item(allowed, "L", None, "t", "w"),
+                )
+        for bad in ("", "evil", "warn extra", "OK"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                kit.item(bad, "L", None, "t", "w")
+
 
 class HeadTest(unittest.TestCase):
     """The head pins the one style block by hash and escapes the title."""
@@ -151,6 +168,11 @@ class HeadTest(unittest.TestCase):
         for style in ("p{}</style><script>", "</STYLE"):
             with self.subTest(style=style), self.assertRaises(ValueError):
                 kit.head("t", style)
+
+    def test_crlf_and_cr_in_style_are_normalized_before_hashing(self) -> None:
+        lf_head = kit.head("t", "p { color: red; }\n")
+        self.assertEqual(kit.head("t", "p { color: red; }\r\n"), lf_head)
+        self.assertEqual(kit.head("t", "p { color: red; }\r"), lf_head)
 
 
 class TabTest(unittest.TestCase):

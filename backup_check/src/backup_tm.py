@@ -12,9 +12,10 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from xml.parsers.expat import ExpatError
+
+import backup_prefs
 
 #: Default per-call timeout in seconds for every ``tmutil`` invocation.
 TMUTIL_TIMEOUT_SECONDS: float = 15.0
@@ -24,6 +25,16 @@ Runner = Callable[[list[str], float], subprocess.CompletedProcess[str]]
 
 _TMUTIL_BIN = "/usr/bin/tmutil"
 _FDA_MARKER = "full disk access"
+#: What ``latestbackup`` prints on stderr, exiting 0, when the backup drive is absent.
+#: Code 18 alone means that; any other code is a failure to report, not a missing drive.
+_ABSENT_RE = re.compile(
+    r"Failed to mount backup destination, error: Error "
+    r"Domain=com\.apple\.backupd\.ErrorDomain Code=18\b"
+)
+#: No real backup predates the year Time Machine shipped.
+_EARLIEST_BACKUP = datetime(2007, 1, 1, tzinfo=UTC)
+#: How far ahead of the clock a recorded date may be; further would read fresh forever.
+_CLOCK_SLACK = timedelta(days=1)
 _BACKUP_BASENAME_RE = re.compile(
     r"([0-9]{4})-([0-9]{2})-([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})(?:\.backup)?"
 )
@@ -37,6 +48,10 @@ class FdaRequiredError(TmError):
     """Raised when ``tmutil latestbackup`` reports Full Disk Access is required."""
 
 
+class DriveAbsentError(TmError):
+    """Raised when the backup drive is absent and its last backup date is unreadable."""
+
+
 @dataclass(frozen=True)
 class DestinationInfo:
     """One configured Time Machine destination."""
@@ -48,23 +63,51 @@ class DestinationInfo:
 
 @dataclass(frozen=True)
 class LatestBackup:
-    """Timestamp and whole-day age of the latest completed Time Machine backup."""
+    """Local timestamp and whole-day age of the latest completed Time Machine backup.
+
+    ``connected`` is False when the drive is absent and the date came from macOS's
+    preferences instead of the drive.
+    """
 
     timestamp: datetime
     age_days: int
+    connected: bool = True
+
+    def describe_age(self) -> str:
+        """Return the healthy summary's closing words."""
+        if self.connected:
+            return f"last backup {self.age_days}d ago"
+        return (
+            "backup drive not connected, "
+            f"last backup {self.timestamp:%Y-%m-%d} ({self.age_days}d ago)"
+        )
+
+    def stale_reason(self, max_age_days: int) -> str | None:
+        """Return why this backup needs attention, or None within *max_age_days*."""
+        if self.age_days <= max_age_days:
+            return None
+        if self.connected:
+            subject = "latest Time Machine backup"
+        else:
+            subject = (
+                "backup drive not connected, and the latest Time Machine backup "
+                f"({self.timestamp:%Y-%m-%d})"
+            )
+        return f"{subject} is {self.age_days}d old (max {max_age_days}d)"
+
+
+#: Maximum bytes accepted for a ``tmutil -X`` XML plist output (1 MiB).
+MAX_PLIST_XML_BYTES = 1024 * 1024
 
 
 def _load_plist_root(xml_text: str, context: str) -> object:
     """Parse *xml_text* as an XML plist and return its root object."""
     try:
-        return plistlib.loads(xml_text.encode("utf-8"))
-    except (
-        plistlib.InvalidFileException,
-        ExpatError,
-        ValueError,
-        TypeError,
-        OverflowError,
-    ) as exc:
+        raw = xml_text.encode("utf-8")
+        if len(raw) > MAX_PLIST_XML_BYTES:
+            raise TmError(f"{context}: XML plist exceeds {MAX_PLIST_XML_BYTES} bytes")
+        return plistlib.loads(raw)
+    except backup_prefs.PLIST_ERRORS as exc:
         raise TmError(f"{context}: invalid XML plist: {exc}") from exc
 
 
@@ -188,20 +231,90 @@ def list_destinations(*, run: Runner) -> tuple[DestinationInfo, ...]:
     return parse_destinations(result.stdout)
 
 
-def latest_backup(*, now: datetime, run: Runner) -> LatestBackup:
+def system_local(instant: datetime) -> datetime:
+    """Return aware *instant* in the system zone, at the offset in force on its date."""
+    return instant.astimezone()
+
+
+def system_localize(naive: datetime) -> datetime:
+    """Attach the system zone's historical offset in force on *naive*'s date."""
+    return naive.astimezone()
+
+
+def _latest_while_absent(
+    now: datetime,
+    read_last: Callable[[], datetime],
+    to_local: Callable[[datetime], datetime],
+) -> LatestBackup:
+    """Judge the last backup by the date macOS keeps while the drive is absent."""
+    try:
+        recorded = read_last()
+        if not _EARLIEST_BACKUP <= recorded <= now.astimezone(UTC) + _CLOCK_SLACK:
+            raise backup_prefs.PrefsError("the recorded date is implausible")
+    except backup_prefs.PrefsError as exc:
+        raise DriveAbsentError(
+            "backup drive not connected, and the last backup date could not be read: "
+            f"{exc}"
+        ) from exc
+    # Both sides are aware, so the age is exact; only the shown timestamp turns local,
+    # to match the local time tmutil puts in a backup's name. now's own tzinfo is a fixed
+    # offset, wrong for a backup made on the other side of a daylight saving change.
+    age_days = max(0, (now.astimezone(UTC) - recorded).days)
+    timestamp = to_local(recorded).replace(tzinfo=None)
+    return LatestBackup(timestamp=timestamp, age_days=age_days, connected=False)
+
+
+def _localize_backup(
+    timestamp: datetime,
+    now: datetime,
+    to_aware: Callable[[datetime], datetime] | None,
+) -> datetime:
+    """Attach the local offset in force on *timestamp*'s date."""
+    if to_aware is not None:
+        return to_aware(timestamp)
+    if now.tzinfo is UTC:
+        return timestamp.replace(tzinfo=UTC)
+    if isinstance(now.tzinfo, timezone):
+        # Fixed-offset tzinfo (e.g. datetime.now().astimezone()) does not carry DST
+        # history; ask the system zone for the offset on *timestamp*'s own date.
+        return system_localize(timestamp)
+    return timestamp.replace(tzinfo=now.tzinfo)
+
+
+def latest_backup(
+    *,
+    now: datetime,
+    run: Runner,
+    read_last: Callable[[], datetime],
+    to_local: Callable[[datetime], datetime] = system_local,
+    to_aware: Callable[[datetime], datetime] | None = None,
+) -> LatestBackup:
     """Return the latest Time Machine backup timestamp and whole-day age.
 
-    Raises ``FdaRequiredError`` if ``tmutil`` reports Full Disk Access is required, or
-    ``TmError`` on any other execution or parsing failure.
+    *read_last* returns macOS's own record of the last backup (UTC), and is called only
+    when ``tmutil`` answers that the backup drive could not be mounted; *to_local* turns
+    that date into the local time shown. *to_aware*, when given, attaches timezone info
+    to a naive ``tmutil`` timestamp; otherwise explicit ``UTC`` stays ``UTC``, a
+    fixed-offset *now* uses ``system_localize`` for the historical offset on the
+    backup's date, and a named zone (``ZoneInfo``) is applied directly. Raises
+    ``FdaRequiredError`` if ``tmutil`` reports Full Disk Access is required,
+    ``DriveAbsentError`` if the drive is absent and *read_last* fails, or ``TmError``
+    on any other execution or parsing failure.
     """
     result = _run_tmutil([_TMUTIL_BIN, "latestbackup"], run=run)
-    combined = f"{result.stdout}\n{result.stderr}"
-    if _FDA_MARKER in combined.lower():
-        raise FdaRequiredError("tmutil latestbackup requires Full Disk Access")
     if result.returncode != 0:
+        combined = f"{result.stdout}\n{result.stderr}"
+        if _FDA_MARKER in combined.lower():
+            raise FdaRequiredError("tmutil latestbackup requires Full Disk Access")
         raise TmError(f"tmutil latestbackup failed: {_failure_detail(result)}")
     timestamp = parse_latest_backup_timestamp(result.stdout)
     if timestamp is None:
+        if not result.stdout.strip() and _ABSENT_RE.search(result.stderr):
+            return _latest_while_absent(now, read_last, to_local)
         raise TmError("tmutil latestbackup returned an unparseable timestamp")
-    age_days = max(0, (now.replace(tzinfo=None) - timestamp).days)
+    if now.tzinfo is not None:
+        aware_ts = _localize_backup(timestamp, now, to_aware)
+        age_days = max(0, (now.astimezone(UTC) - aware_ts.astimezone(UTC)).days)
+    else:
+        age_days = max(0, (now - timestamp).days)
     return LatestBackup(timestamp=timestamp, age_days=age_days)

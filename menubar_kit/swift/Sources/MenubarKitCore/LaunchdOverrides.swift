@@ -8,8 +8,9 @@ import Foundation
 /// the tray reads the override back, through `launchctl print-disabled`, which changes
 /// nothing.
 public enum LaunchdOverrides {
-  /// The longest the query may take, in seconds; it answers from launchd's memory at once.
-  public static let timeoutSeconds: Double = 10
+  /// The longest the query may take, in seconds. It answers from launchd's memory, at once
+  /// on a quiet machine, but a busy one can take tens of seconds over a good answer.
+  public static let timeoutSeconds: Double = 60
   /// launchctl's path, absolute, since a tray starts with launchd's short `PATH`.
   static let launchctl = "/bin/launchctl"
   /// What separates an entry's quoted label from its word.

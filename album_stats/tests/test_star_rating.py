@@ -28,6 +28,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import album_stats  # noqa: E402 - import follows the sys.path bootstrap above
+import recently_added  # noqa: E402 - reachable once album_stats bootstraps sys.path
 from album_stats import AlbumFacts, album_facts  # noqa: E402 - as above
 
 # Words measured to collide with Music's scripting dictionary when bound as a script
@@ -48,10 +49,12 @@ def _completed(returncode: int, stdout: str) -> subprocess.CompletedProcess[str]
 
 
 def _capturing_runner() -> tuple[album_stats.Runner, list[str]]:
-    """A fake `run` that records each script it is handed and answers `_REPLY`."""
+    """A fake `run` answering the running probe true, then recording each query script."""
     scripts: list[str] = []
 
     def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+            return _completed(0, "true\n")
         scripts.append(args[-1])
         return _completed(0, _REPLY)
 
@@ -137,7 +140,9 @@ class MinStarsContractTest(unittest.TestCase):
     def test_zero_qualifying_tracks_is_a_real_answer(self) -> None:
         # "Asked, none rated that high" is 0, never None: None means Music.app
         # could not be asked at all, and a consumer must tell the two apart.
-        def run(_args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def run(args: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            if args[-1] == recently_added.IS_RUNNING_SCRIPT:
+                return _completed(0, "true\n")
             return _completed(0, "10\t0\t1994")
 
         facts = album_facts(artist="A", album="B", run=run, min_stars=5)

@@ -74,6 +74,14 @@ class SettingsTest(unittest.TestCase):
                         / "curation_export"
                         / "config.json"
                     ),
+                    str(
+                        home
+                        / "Library"
+                        / "Application Support"
+                        / "apple_music_toolbox"
+                        / "play_count_baseline"
+                        / "state.json"
+                    ),
                 ],
             },
         )
@@ -140,8 +148,18 @@ class InstallTest(unittest.TestCase):
             self._install(python="python3")
         self._nothing_written()
 
-    def test_refuses_missing_signing_setting_before_anything_is_written(self) -> None:
+    @unittest.skipIf(sys.platform == "win32", "installing a macOS tray needs POSIX")
+    def test_missing_signing_setting_falls_back_to_adhoc_with_warning(self) -> None:
         self.kit.paths.signing_config.unlink()
+        self.assertEqual(self._install(), 0)
+        (sign_call,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        self.assertEqual(sign_call[sign_call.index("--sign") + 1], "-")
+        self.assertIn("ad-hoc", self.kit.err.getvalue())
+
+    def test_refuses_malformed_signing_setting_before_anything_is_written(self) -> None:
+        self.kit.paths.signing_config.write_text(
+            "not toml = [\n", encoding="utf-8", newline="\n"
+        )
         with self.assertRaises(mk_bundle.Refused):
             self._install()
         self._nothing_written()
