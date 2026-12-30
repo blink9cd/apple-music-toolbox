@@ -3,15 +3,15 @@ import MenubarKitCore
 
 /// Commands the menu-bar app invokes, and failure-line extraction from their outcomes.
 public enum ToolboxCommands {
-  /// Maximum wall-clock seconds for `menubar.py --mode refresh`: five probes of at most
-  /// 120 s, two at a time, take 360 s, and the rest is for a slow start and the writes. A
+  /// Maximum wall-clock seconds for `menubar.py --mode refresh`: four probes of at most
+  /// 120 s, two at a time, take 240 s, and the rest is for a slow start and the writes. A
   /// refresh stopped here writes nothing, so this must never end one that still works.
   public static let refreshTimeoutSeconds: Double = 420
   /// Maximum wall-clock seconds for `menubar.py --mode kickstart`: one launchctl call of at
   /// most 60 s, and a slow start.
   public static let kickstartTimeoutSeconds: Double = 120
-  /// Maximum wall-clock seconds for refused, config, and doctor backend calls, which read
-  /// and write small files: all of it is for a slow start.
+  /// Maximum wall-clock seconds for config and doctor backend calls, which read and write
+  /// small files: all of it is for a slow start.
   public static let interactiveTimeoutSeconds: Double = 120
   /// Maximum wall-clock seconds for interactive workflow executions: a run of at most 600 s,
   /// an import of at most 120 s, and a slow start.
@@ -65,24 +65,6 @@ public enum ToolboxCommands {
   /// Query launchd's per-user disabled override table: `/bin/launchctl print-disabled gui/<uid>`.
   public static func printDisabled(uid: UInt32) -> Command {
     LaunchdOverrides.command(uid: uid)
-  }
-
-  /// List refused scrobbler entries: `python menubar.py --mode refused-list`.
-  public static func refusedList(_ settings: ToolboxSettings) -> Command {
-    Command(
-      executable: settings.python,
-      arguments: [settings.menubarScript, "--mode", "refused-list"],
-      timeoutSeconds: interactiveTimeoutSeconds)
-  }
-
-  /// Retry one refused entry (`--entry=`, joined so that a name may start with a dash) or all
-  /// (`--all`).
-  public static func refusedRetry(_ settings: ToolboxSettings, entry: String?) -> Command {
-    let tail = entry.map { ["--entry=\($0)"] } ?? ["--all"]
-    return Command(
-      executable: settings.python,
-      arguments: [settings.menubarScript, "--mode", "refused-retry"] + tail,
-      timeoutSeconds: interactiveTimeoutSeconds)
   }
 
   /// Read one editable job configuration: `python menubar.py --mode config-get --target <t>`.

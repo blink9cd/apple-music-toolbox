@@ -36,6 +36,7 @@ import json
 import math
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -258,11 +259,15 @@ def album_facts(
     # interpolated into the script that becomes one. A NUL in either would otherwise
     # escape this never-raises contract as a traceback out of the caller's refresh.
     _validate_min_stars(min_stars)
-    if not _music_is_running(run, timeout):
+    deadline = time.monotonic() + timeout
+    if not _music_is_running(run, min(timeout, 5.0)):
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         return None
     try:
         script = _facts_script(artist, album, min_stars)
-        result = run([OSASCRIPT, "-e", script], timeout)
+        result = run([OSASCRIPT, "-e", script], remaining)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if result.returncode != 0:
@@ -288,7 +293,12 @@ def positive_float(text: str) -> float:
     docstring records: a shared module for a handful of branchless lines would need
     its own gate-checked folder, a companion doc, and its own tests.
     """
-    value = float(text)
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"must be a positive number of seconds, not {text}"
+        ) from None
     if not math.isfinite(value) or value <= 0:
         raise argparse.ArgumentTypeError(
             f"must be a positive number of seconds, not {text}"
@@ -428,8 +438,10 @@ def main(argv: list[str] | None = None, *, run: Runner = _real_run) -> int:
     if facts is None:
         # album_facts' `None` does not say which failure happened, so the message
         # offers both explanations.
+        safe_artist = stdio_utf8.spell_unsafe(args.artist)
+        safe_album = stdio_utf8.spell_unsafe(args.album)
         print(
-            f"album_stats: no counts for {args.artist} - {args.album} "
+            f"album_stats: no counts for {safe_artist} - {safe_album} "
             "(not in the library, or Music.app could not answer)",
             file=sys.stderr,
         )

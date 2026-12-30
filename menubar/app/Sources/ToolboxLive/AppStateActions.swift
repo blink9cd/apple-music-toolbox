@@ -1,5 +1,5 @@
-// Interactive window actions on AppState: refused scrobble listing and retry,
-// guided config read/save, one-click workflows, and preflight doctor checks.
+// Interactive window actions on AppState: guided config read/save, one-click workflows,
+// and preflight doctor checks.
 //
 // Excluded from coverage as a real-host seam: orchestrates CommandRunner callbacks;
 // exercised by ToolboxLiveSmokeTests over a scripted runner.
@@ -8,101 +8,37 @@ import MenubarKitCore
 import ToolboxCore
 
 extension AppState {
-  /// Sentinel key used in `panel.retryingEntries` while retrying all refused entries.
-  static let retryAllKey = "__all__"
-
   /// Open an arbitrary file or folder path via the injected host seam.
   func openFile(_ path: String) {
     seams.openPath(path)
   }
 
-  /// Load refused scrobbler entries via `menubar.py --mode refused-list`. `keepingError` is
-  /// for the reload after an action, whose failure must stay on show.
-  func loadRefused(keepingError: Bool = false) {
-    guard let loaded, !panel.refusedLoading else { return }
-    panel.refusedLoading = true
-    if !keepingError { panel.refusedError = nil }
-    seams.runner.run(ToolboxCommands.refusedList(loaded)) { [weak self] outcome in
-      guard let self else { return }
-      panel.refusedLoading = false
-      if let failure = ToolboxCommands.commandFailure(for: outcome) {
-        panel.refusedError = failure
-        return
-      }
-      guard case .exited(_, let output, _) = outcome,
-        let decoded = try? ToolboxDecoders.decodeRefusedList(output)
-      else {
-        panel.refusedError = "refused-list returned malformed JSON"
-        return
-      }
-      panel.refusedDir = decoded.refusedDir
-      panel.refusedEntries = decoded.entries
-      panel.setAsideCount = decoded.setAsideCount ?? 0
-      panel.setAsideDir = decoded.setAsideDir
-      panel.setAsideEntries = decoded.setAsideEntries ?? []
-    }
-  }
-
-  /// Retry one refused entry (or all entries when `entry` is nil) and refresh the list.
-  func retryRefused(entry: String?) {
-    let key = entry ?? Self.retryAllKey
-    guard let loaded, !panel.retryingEntries.contains(key) else { return }
-    panel.retryingEntries.insert(key)
-    panel.refusedError = nil
-    panel.refusedMessage = nil
-    seams.runner.run(ToolboxCommands.refusedRetry(loaded, entry: entry)) { [weak self] outcome in
-      guard let self else { return }
-      panel.retryingEntries.remove(key)
-      guard case .exited(_, let output, _) = outcome,
-        let decoded = try? ToolboxDecoders.decodeRefusedRetry(output)
-      else {
-        panel.refusedError = ToolboxCommands.commandFailure(for: outcome) ?? "refused-retry failed"
-        return
-      }
-      if !decoded.retried.isEmpty {
-        panel.refusedMessage = "Moved \(decoded.retried.count) entry(s) back to queue."
-      } else if decoded.failed.isEmpty {
-        panel.refusedMessage = "No refused entries to retry."
-      }
-      if !decoded.failed.isEmpty {
-        let first = decoded.failed[0]
-        panel.refusedError = "\(first.filename): \(first.error)"
-      }
-      loadRefused(keepingError: true)
-      refreshNow()
-    }
-  }
-
-  /// Load all editable configs (`backup_check`, `curation_export`, `play_count_baseline`,
-  /// and `scrobbler`) via `config-get`.
+  /// Load all editable configs (`backup_check`, `curation_export`, and `play_count_baseline`)
+  /// via `config-get`.
   func loadConfigs() {
     guard let loaded, !panel.configLoading else { return }
     panel.configLoading = true
     panel.configError = nil
     fetchConfig(loaded, target: .backupCheck, decode: ToolboxDecoders.decodeBackupConfig) {
       $0.panel.backupConfig = $1.config
+      $0.panel.savedBackupConfig = $1.config
       $0.panel.backupConfigExists = $1.exists
     } next: { state in
       state.fetchConfig(
         loaded, target: .curationExport, decode: ToolboxDecoders.decodeCurationConfig
       ) {
         $0.panel.curationConfig = $1.config
+        $0.panel.savedCurationConfig = $1.config
         $0.panel.curationConfigExists = $1.exists
       } next: { state in
         state.fetchConfig(
           loaded, target: .playCountBaseline, decode: ToolboxDecoders.decodeBaselineConfig
         ) {
           $0.panel.baselineConfig = $1.config
+          $0.panel.savedBaselineConfig = $1.config
           $0.panel.baselineConfigExists = $1.exists
         } next: { state in
-          state.fetchConfig(
-            loaded, target: .scrobbler, decode: ToolboxDecoders.decodeScrobblerConfig
-          ) {
-            $0.panel.scrobblerConfig = $1.config
-            $0.panel.scrobblerConfigExists = $1.exists
-          } next: { state in
-            state.panel.configLoading = false
-          }
+          state.panel.configLoading = false
         }
       }
     }
@@ -128,22 +64,6 @@ extension AppState {
     }
   }
 
-  /// Validate and atomically save `scrobbler.json` loopback port settings.
-  func saveScrobblerConfig(_ config: ScrobblerPortConfig) {
-    let issues = config.validationErrors()
-    if let first = issues.first {
-      panel.configError = first
-      panel.configMessage = nil
-      return
-    }
-    guard let loaded, !panel.configSaving, let json = try? config.encodedJSON() else { return }
-    saveConfig(loaded, target: .scrobbler, json: json) { [weak self] saveInfo in
-      self?.panel.scrobblerConfig = config
-      self?.panel.scrobblerConfigExists = true
-      self?.panel.configMessage = saveInfo == nil ? "Saved Scrobbler ports." : saveInfo
-    }
-  }
-
   /// Validate and atomically save `backup_check/config.json`.
   func saveBackupConfig(_ config: BackupCheckConfig) {
     let issues = config.validationErrors()
@@ -155,6 +75,7 @@ extension AppState {
     guard let loaded, !panel.configSaving, let json = try? config.encodedJSON() else { return }
     saveConfig(loaded, target: .backupCheck, json: json) { [weak self] note in
       self?.panel.backupConfig = config
+      self?.panel.savedBackupConfig = config
       self?.panel.backupConfigExists = true
       self?.panel.configMessage = note ?? "Saved Backup Check config atomically."
     }
@@ -171,6 +92,7 @@ extension AppState {
     guard let loaded, !panel.configSaving, let json = try? config.encodedJSON() else { return }
     saveConfig(loaded, target: .curationExport, json: json) { [weak self] note in
       self?.panel.curationConfig = config
+      self?.panel.savedCurationConfig = config
       self?.panel.curationConfigExists = true
       self?.panel.configMessage = note ?? "Saved Curation Export config atomically."
     }
@@ -187,6 +109,7 @@ extension AppState {
     guard let loaded, !panel.configSaving, let json = try? config.encodedJSON() else { return }
     saveConfig(loaded, target: .playCountBaseline, json: json) { [weak self] note in
       self?.panel.baselineConfig = config
+      self?.panel.savedBaselineConfig = config
       self?.panel.baselineConfigExists = true
       self?.panel.configMessage = note ?? "Saved Play Count Baseline config atomically."
     }

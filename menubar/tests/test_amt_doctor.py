@@ -50,11 +50,10 @@ class DoctorTest(unittest.TestCase):
                 {
                     "python",
                     "runner",
-                    "scrobbler_label",
                     "curation_label",
                     "backup_label",
                     "baseline_label",
-                    "scrobbler_token",
+                    "listensmith_token",
                     "afcclient",
                     "listensmith",
                 }
@@ -63,7 +62,9 @@ class DoctorTest(unittest.TestCase):
             self.assertNotIn("Claude", str(report))
             by_id = {c["id"]: c for c in checks}
             self.assertEqual(by_id["runner"]["action_id"], "install_runner")
-            self.assertEqual(by_id["scrobbler_label"]["action_id"], "install_scrobbler")
+            self.assertEqual(
+                by_id["curation_label"]["action_id"], "install_curation_export"
+            )
 
     def test_doctor_token_error_branches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +98,9 @@ class DoctorTest(unittest.TestCase):
                 self.assertFalse(r_open["ok"])
                 open_checks = r_open["checks"]
                 assert isinstance(open_checks, list)
-                tok_open = next(c for c in open_checks if c["id"] == "scrobbler_token")
+                tok_open = next(
+                    c for c in open_checks if c["id"] == "listensmith_token"
+                )
                 self.assertEqual(tok_open["action_id"], "fix_token_permissions")
 
             # OSError during lstat -> error
@@ -125,7 +128,7 @@ class DoctorTest(unittest.TestCase):
             self.assertFalse(report["ok"])
             checks = report["checks"]
             assert isinstance(checks, list)
-            token_check = next(c for c in checks if c["id"] == "scrobbler_token")
+            token_check = next(c for c in checks if c["id"] == "listensmith_token")
             self.assertEqual(token_check["status"], "error")
             self.assertIn("another user", token_check["detail"])
 
@@ -140,7 +143,7 @@ class DoctorTest(unittest.TestCase):
             self.assertTrue(ok_report["ok"])
             ok_checks = ok_report["checks"]
             assert isinstance(ok_checks, list)
-            ok_token = next(c for c in ok_checks if c["id"] == "scrobbler_token")
+            ok_token = next(c for c in ok_checks if c["id"] == "listensmith_token")
             self.assertEqual(ok_token["status"], "ok")
 
 

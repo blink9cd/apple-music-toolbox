@@ -327,6 +327,9 @@ class SubmitExtraTest(unittest.TestCase):
         self.assertEqual(res_state_err.error, "could not write baseline state")
 
         # 3) Pending drain unlink_json OSError returns error.
+        (pending / "1793100000002-000.json").write_text(
+            json.dumps(_doc()) + "\n", encoding="utf-8", newline="\n"
+        )
         with mock.patch.object(
             baseline_pending.PendingSession,
             "unlink_json",
@@ -344,14 +347,15 @@ class SubmitExtraTest(unittest.TestCase):
             res_unlink_err.error, "could not remove drained pending baseline snapshot"
         )
 
-        # 4) Pending drain 503 spools current document offline.
+        # 4) Pending drain 503 skips duplicate spool when digest matches latest pending,
+        #    and spools a distinct document offline.
         def busy_503(
             url: str, headers: Mapping[str, str], body: bytes, timeout: float
         ) -> tuple[int, str]:
             del url, headers, body, timeout
             return 503, "busy"
 
-        res_503 = bs.submit_baseline(
+        res_503_dup = bs.submit_baseline(
             _doc(),
             state_dir=self.state_dir,
             token_path=self.token_path,
@@ -359,8 +363,65 @@ class SubmitExtraTest(unittest.TestCase):
             post=busy_503,
             now=lambda: 1793100020.0,
         )
+        self.assertTrue(res_503_dup.unchanged)
+        self.assertFalse(res_503_dup.queued)
+
+        other_doc = _doc()
+        tracks = other_doc["tracks"]
+        assert isinstance(tracks, list) and isinstance(tracks[0], dict)
+        tracks[0]["play_count"] = int(tracks[0]["play_count"]) + 1
+        res_503 = bs.submit_baseline(
+            other_doc,
+            state_dir=self.state_dir,
+            token_path=self.token_path,
+            port=bs.DEFAULT_STORE_PORT,
+            post=busy_503,
+            now=lambda: 1793100021.0,
+        )
         self.assertTrue(res_503.queued)
         self.assertIsNone(res_503.error)
+
+    def test_spool_dedup_last_hash_and_spool_full_and_non_list_tracks(self) -> None:
+        self.assertIsNone(bs._digest_of_bytes(b'{"tracks": "not-a-list"}'))
+        pending = self.state_dir / "pending"
+        pending.mkdir(parents=True)
+        (pending / "1793100000001-000.json").write_text(
+            json.dumps(_doc()) + "\n", encoding="utf-8", newline="\n"
+        )
+        bs._write_state(self.state_dir, bs.tracks_digest(_doc()), 1793100000)
+
+        def fail_net(
+            url: str, headers: Mapping[str, str], body: bytes, timeout: float
+        ) -> tuple[int, str]:
+            del url, headers, body, timeout
+            raise OSError("offline")
+
+        res_same = bs.submit_baseline(
+            _doc(),
+            state_dir=self.state_dir,
+            token_path=self.token_path,
+            port=bs.DEFAULT_STORE_PORT,
+            post=fail_net,
+            now=lambda: 1793100030.0,
+        )
+        self.assertTrue(res_same.unchanged)
+        self.assertFalse(res_same.queued)
+
+        with mock.patch.object(bs, "MAX_PENDING_FILES", 1):
+            other_doc = _doc()
+            tracks = other_doc["tracks"]
+            assert isinstance(tracks, list) and isinstance(tracks[0], dict)
+            tracks[0]["play_count"] = int(tracks[0]["play_count"]) + 2
+            res_full = bs.submit_baseline(
+                other_doc,
+                state_dir=self.state_dir,
+                token_path=self.token_path,
+                port=bs.DEFAULT_STORE_PORT,
+                post=fail_net,
+                now=lambda: 1793100031.0,
+            )
+        self.assertFalse(res_full.queued)
+        self.assertEqual(res_full.error, "pending baseline spool is full")
 
     def test_report_submit_all_outcomes_and_cli_submit_error(self) -> None:
         buf = io.StringIO()
@@ -401,6 +462,36 @@ class SubmitExtraTest(unittest.TestCase):
             code = pcb.main(["--submit"], wiring=wiring)
         self.assertEqual(code, pcb.EXIT_CANNOT)
         self.assertIn("missing or empty listensmith store token", err.getvalue())
+
+    def test_real_post_catches_http_exceptions(self) -> None:
+        url = "http://127.0.0.1:47831/1/submit-baseline"
+        headers = {"Authorization": f"Token {_FAKE_TOKEN}"}
+        broken_fp: Any = mock.Mock(closed=False)
+        broken_fp.read.side_effect = http.client.IncompleteRead(b"part")
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(
+            url, 502, "Bad Gateway", email.message.Message(), broken_fp
+        )
+        with mock.patch.object(bs.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(bs.real_post(url, headers, b"{}", 5.0), (502, ""))
+
+        opener.open.side_effect = http.client.BadStatusLine("garbage")
+        with (
+            mock.patch.object(bs.urllib.request, "build_opener", return_value=opener),
+            self.assertRaises(urllib.error.URLError),
+        ):
+            bs.real_post(url, headers, b"{}", 5.0)
+
+        bad_resp = _FakeResponse(200, b"")
+        opener = mock.Mock(open=mock.Mock(return_value=bad_resp))
+        with (
+            mock.patch.object(
+                bad_resp, "read", side_effect=http.client.IncompleteRead(b"")
+            ),
+            mock.patch.object(bs.urllib.request, "build_opener", return_value=opener),
+            self.assertRaises(urllib.error.URLError),
+        ):
+            bs.real_post(url, headers, b"{}", 5.0)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct test runner

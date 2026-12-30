@@ -122,11 +122,11 @@ by the completed backup dates macOS keeps in `/Library/Preferences/com.apple.Tim
 age, and what that check found. Its line is the first problem that decides the exit code, `2`
 before `1`, and a failed run's line ends with when that run finished, in UTC.
 
-`status --format json` prints every problem as one JSON object, in the shape of the
-scrobbler's `status --json`. Each of its `reasons` has a `cause`: a topic, and what names the
-fault. A check writes its problems and their causes to `status.json` as `problems`, so one that
-is unchanged from one daily run to the next keeps its cause. A problem that counts files or
-folders also has `causes`: for each one counted, the first 16 hex digits of the SHA-256 of its
+`status --format json` prints every problem as one JSON object, using `status_report`'s
+shared status JSON schema. Each non-timeout entry in `reasons` (without `timed_out: true`) has
+a `cause`: a topic, and what names the fault. A check writes its problems and their causes to
+`status.json` as `problems`, so one that is unchanged from one daily run to the next keeps its
+cause. A problem that counts files or folders also has `causes`: for each one counted, the first 16 hex digits of the SHA-256 of its
 path, so one that takes another's place shows while the count stays the same. Over 500, only the
 count tells (`offloaded: 501 offloaded file(s)`). A backup that is too old is named by its date,
 not its age. Only a failed run that left no reasons, as from a check older than this, is named

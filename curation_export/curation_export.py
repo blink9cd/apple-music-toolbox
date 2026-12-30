@@ -356,17 +356,20 @@ def _run_export(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
     )
     try:
         if target is not None:
-            curation_store.write_single_file(target, document)
+            curation_store.write_single_file(
+                target,
+                document,
+                notice=lambda text: _notice(wiring.stderr, text),
+            )
         else:
             assert output_dir is not None
             curation_store.write_dated_snapshot(
                 output_dir, document, on_date=wiring.today(), keep=keep
             )
+    except curation_store.ReadBackError as error:
+        raise _Refused(str(error)) from None
     except curation_store.StoreError as error:
-        message = str(error)
-        if "read-back" in message or "read back" in message:
-            raise _Refused(message) from None
-        raise _CannotStart(message) from None
+        raise _CannotStart(str(error)) from None
     _report_summary(wiring.stderr, summary)
     return EXIT_OK
 
@@ -383,6 +386,7 @@ def _run_install(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
         minute=args.minute,
     )
     try:
+        curation_schedule.validate_install_target(config)
         runner_exe = curation_schedule.locate_runner(
             wiring.runner_script,
             wiring.python_exe,

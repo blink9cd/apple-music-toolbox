@@ -40,7 +40,11 @@ _BOOTSTRAPPED: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tag_refresh/tag_refresh.py", ("--help",)),
     ("library_audit/library_audit.py", ("--help",)),
     ("phone_audit/phone_audit.py", ("--help",)),
-    ("scrobbler/scrobbler.py", ("--help",)),
+    ("play_count_baseline/play_count_baseline.py", ("--help",)),
+    ("curation_export/curation_export.py", ("--help",)),
+    ("backup_check/backup_check.py", ("--help",)),
+    ("runner/runner.py", ("--help",)),
+    ("menubar/menubar.py", ("--help",)),
 )
 
 

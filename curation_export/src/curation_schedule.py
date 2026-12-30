@@ -8,7 +8,6 @@ read back without following symbolic links.
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import stat
@@ -35,6 +34,7 @@ sys.path += [
 ]
 
 import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
+import curation_private_dir  # noqa: E402 - sibling module in curation_export/src
 import launchd_agent  # noqa: E402 - import follows the sys.path bootstrap above
 import os_schedule_gen  # noqa: E402 - import follows the sys.path bootstrap above
 import report_file  # noqa: E402 - import follows the sys.path bootstrap above
@@ -139,56 +139,7 @@ def _validate_output_dir(raw: str) -> None:
 
 def _ensure_private_dir(folder: Path) -> None:
     """Create *folder* and missing parents at 0700 without following links."""
-    if sys.platform == "win32":  # pragma: only-on win32
-        target = Path(os.path.abspath(folder))
-        candidate = target
-        while candidate != candidate.parent:
-            try:
-                info = candidate.lstat()
-            except FileNotFoundError:
-                candidate = candidate.parent
-                continue
-            if atomic_write.is_link_like(
-                info.st_mode, getattr(info, "st_file_attributes", 0)
-            ):
-                raise OSError(errno.ELOOP, "symbolic link refused", str(candidate))
-            candidate = candidate.parent
-        target.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
-        return
-    else:  # pragma: only-on posix
-        target = Path(os.path.abspath(folder))
-        if target == target.parent:  # pragma: no cover - filesystem root
-            return
-        base = target.parent
-        names = [target.name]
-        while not os.path.lexists(base) and base != base.parent:
-            names.insert(0, base.name)
-            base = base.parent
-        parent_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        current = base
-        try:
-            for name in names:
-                current = current / name
-                try:
-                    os.mkdir(name, CONFIG_DIR_MODE, dir_fd=parent_fd)
-                except FileExistsError:
-                    pass
-                child_fd = os.open(
-                    name,
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC,
-                    dir_fd=parent_fd,
-                )
-                os.close(parent_fd)
-                parent_fd = child_fd
-                info = os.fstat(parent_fd)
-                if info.st_uid != os.getuid():
-                    raise PermissionError(
-                        errno.EPERM, "directory is owned by another user", str(current)
-                    )
-                if stat.S_IMODE(info.st_mode) & ~CONFIG_DIR_MODE:
-                    os.fchmod(parent_fd, CONFIG_DIR_MODE)
-        finally:
-            os.close(parent_fd)
+    curation_private_dir.ensure_private_dir(folder, mode=CONFIG_DIR_MODE)
 
 
 def _validate_config(config: ScheduleConfig) -> None:
@@ -319,7 +270,7 @@ def locate_runner(
         )
     candidate = Path(out_lines[0])
     if not candidate.is_file():
-        raise ScheduleError(f"located runner executable does not exist: {candidate}")
+        raise ScheduleError("located runner executable does not exist")
     return candidate
 
 
@@ -359,6 +310,31 @@ def _render_plist(
     )
 
 
+def validate_install_target(config: ScheduleConfig) -> None:
+    """Validate *config*, reject symlinked or missing output dirs, and refuse git trees."""
+    _validate_config(config)
+    try:
+        info = config.output_dir.lstat()
+    except OSError as error:
+        raise ScheduleError(
+            f"output directory does not exist: {config.output_dir}"
+        ) from error
+    if atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    ):
+        raise ScheduleError(
+            f"output directory must not be a symbolic link: {config.output_dir}"
+        )
+    if not stat.S_ISDIR(info.st_mode):
+        raise ScheduleError(f"output directory does not exist: {config.output_dir}")
+    # Pass a child path because `working_tree_of` inspects the target's parent directory.
+    tree = report_file.working_tree_of(config.output_dir / ".probe")
+    if tree is not None:
+        raise ScheduleError(
+            f"output directory {config.output_dir} is inside git working tree {tree}"
+        )
+
+
 def install_schedule(
     config: ScheduleConfig,
     *,
@@ -371,15 +347,7 @@ def install_schedule(
     environment: Mapping[str, str] | None = None,
 ) -> Path:
     """Validate *config*, save it, and install the daily LaunchAgent via ``launchd_agent``."""
-    _validate_config(config)
-    if not config.output_dir.is_dir():
-        raise ScheduleError(f"output directory does not exist: {config.output_dir}")
-    # Pass a child path because `working_tree_of` inspects the target's parent directory.
-    tree = report_file.working_tree_of(config.output_dir / ".probe")
-    if tree is not None:
-        raise ScheduleError(
-            f"output directory {config.output_dir} is inside git working tree {tree}"
-        )
+    validate_install_target(config)
     save_config(config_path, config)
     resolved_env = (
         agent_environment(Path.home(), LIVE_FSTAB)

@@ -11,8 +11,8 @@ its declaration, and on a declaration nothing reads, which stops a renamed switc
 a stale name behind. It sits under tag_refresh only because a test must live under one
 tool; it scans every tool folder in this project, and skips the vendored shared
 libraries for the reason recorded beside `_VENDORED`.
-Its Python is read by syntax tree and its Swift (the scrobbler's package, whose test
-switches change a Swift gate verdict the same way) by the text of each read.
+Its Python is read by syntax tree and its Swift (the runner and menubar packages, whose
+test switches change a Swift gate verdict the same way) by the text of each read.
 
 One narrow class is held apart: a credential. Folding a token's value into a persisted
 cache key would write a secret's fingerprint to disk, and a credential never changes which
@@ -77,6 +77,7 @@ _VENDORED = frozenset(
         "signed_app",
         "menubar_kit",
         "status_page_kit",
+        "status_report",
     }
 )
 # Credentials the project reads but must never declare, each with its reason. A mapping,
@@ -283,8 +284,8 @@ class TestEnvDeclared(unittest.TestCase):
             "tag_refresh/src/refresh_core.py": False,
             "album_stats/album_stats.py": False,
             "tests.py": False,
-            "scrobbler/app/Tests/ScrobblerLiveTests/LiveSmokeTests.swift": True,
-            "scrobbler/app/Sources/ScrobblerCore/Layout.swift": False,
+            "runner/app/Tests/RunnerLiveTests/LiveSmokeTests.swift": True,
+            "runner/app/Sources/RunnerCore/Layout.swift": False,
         }
         for relative, expected in cases.items():
             with self.subTest(relative=relative):

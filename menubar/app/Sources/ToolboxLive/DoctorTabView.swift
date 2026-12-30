@@ -81,14 +81,19 @@ struct DoctorTabView: View {
     if let pane = SystemSettingsPane.recommended(for: check.detail) {
       Button(pane.buttonTitle) { state.openSystemSettings(pane) }
     }
-    if check.id == "runner" {
+    if check.id == "runner", shouldOfferRetireLegacy(check) {
       Button("Retire Legacy") { state.manageComponent(.runner, action: .retireLegacy) }
         .disabled(!state.canRunCommands || state.panel.lifecycleBusy)
     }
-    if check.id == "scrobbler_label" {
-      Button("Retire Legacy") { state.manageComponent(.scrobbler, action: .retireLegacy) }
-        .disabled(!state.canRunCommands || state.panel.lifecycleBusy)
+  }
+
+  private func shouldOfferRetireLegacy(_ check: DoctorCheck) -> Bool {
+    var notes = [check.detail]
+    if let runner = state.standing.snapshot?.runner {
+      notes.append(runner.summary)
+      notes.append(contentsOf: runner.reasons)
     }
+    return LifecycleAction.suggestsRetireLegacy(notes)
   }
 
   private func actionLabel(_ actionID: String) -> String {

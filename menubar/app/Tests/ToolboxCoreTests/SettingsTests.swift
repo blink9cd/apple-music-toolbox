@@ -9,8 +9,7 @@ private func validSettingsJSON(
   menubarScript: String = "/opt/toolbox/menubar/menubar.py",
   stateFile: String = "/var/tmp/amt/state.json",
   statusHTML: String = "/var/tmp/amt/status.html",
-  scrobblerLog: String = "/var/tmp/amt/err.log",
-  watchPaths: [String] = ["/var/tmp/amt/scrobbler.json", "/var/tmp/amt/backup.json"]
+  watchPaths: [String] = ["/var/tmp/amt/curation.json", "/var/tmp/amt/backup.json"]
 ) -> Data {
   let payload: [String: Any] = [
     "format": format,
@@ -18,7 +17,6 @@ private func validSettingsJSON(
     "menubar_script": menubarScript,
     "state_file": stateFile,
     "status_html": statusHTML,
-    "scrobbler_log": scrobblerLog,
     "watch_paths": watchPaths,
   ]
   guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
@@ -38,8 +36,7 @@ private func validSettingsJSON(
           menubarScript: "/opt/toolbox/menubar/menubar.py",
           stateFile: "/var/tmp/amt/state.json",
           statusHTML: "/var/tmp/amt/status.html",
-          scrobblerLog: "/var/tmp/amt/err.log",
-          watchPaths: ["/var/tmp/amt/scrobbler.json", "/var/tmp/amt/backup.json"])))
+          watchPaths: ["/var/tmp/amt/curation.json", "/var/tmp/amt/backup.json"])))
 }
 
 @Test func fileReadErrorsMapToProblems() {

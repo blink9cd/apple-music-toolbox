@@ -72,31 +72,13 @@ class CliLifecycleTest(unittest.TestCase):
             )
         self.assertEqual(rc_tok, 1)
 
-    def test_config_set_scrobbler_target_and_reapply_response(self) -> None:
-        payload = json.dumps({"store_port": 48001, "relay_port": 48002})
-        rc = menubar.main(
-            [
-                "--mode",
-                "config-set",
-                "--target",
-                "scrobbler",
-                "--config-json",
-                payload,
-            ],
-            host=self.kit.host,
-        )
-        self.assertEqual(rc, 0)
-        out_doc = json.loads(self.kit.out.getvalue())
-        self.assertEqual(out_doc["config"]["store_port"], 48001)
-
+    def test_config_set_reapply_response(self) -> None:
         # Corrupt previous config.json does not block saving a valid new one.
         import amt_config
 
         bad_prev = amt_config.config_path(self.kit.home, "play_count_baseline")
         bad_prev.parent.mkdir(parents=True, exist_ok=True)
         bad_prev.write_text("{corrupt", encoding="utf-8", newline="\n")
-        self.kit.out.seek(0)
-        self.kit.out.truncate()
         rc_fix = menubar.main(
             [
                 "--mode",
@@ -109,6 +91,8 @@ class CliLifecycleTest(unittest.TestCase):
             host=self.kit.host,
         )
         self.assertEqual(rc_fix, 0)
+        out_doc = json.loads(self.kit.out.getvalue())
+        self.assertEqual(out_doc["config"]["max_age_days"], 7)
 
         # Updating an existing valid config reads previous hour/minute for reapply.
         self.kit.out.seek(0)

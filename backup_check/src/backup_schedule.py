@@ -9,6 +9,7 @@ directory and read back without following symbolic links.
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -276,7 +277,7 @@ def save_status(path: Path, status: RecordedStatus) -> None:
         "exit_code": exit_code,
         "line": cleaned_line,
         "problems": backup_problems.entries(status.problems),
-        "unchecked": list(status.unchecked),
+        "unchecked": sorted(status.unchecked),
     }
     _write_private_json(path, payload, label="status")
 
@@ -347,7 +348,7 @@ def locate_runner(
         )
     candidate = Path(out_lines[0])
     if not candidate.is_file():
-        raise ScheduleError(f"located runner executable does not exist: {candidate}")
+        raise ScheduleError("located runner executable does not exist")
     return candidate
 
 
@@ -387,6 +388,26 @@ def _render_plist(
     )
 
 
+def validate_install_target(config: ScheduleConfig) -> None:
+    """Validate *config* and reject missing, non-directory, or symlinked watched paths."""
+    _validate_config(config)
+    for folder in config.paths:
+        try:
+            info = folder.lstat()
+        except OSError as error:
+            raise ScheduleError(
+                f"watched directory does not exist: {folder}"
+            ) from error
+        if atomic_write.is_link_like(
+            info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+        ):
+            raise ScheduleError(
+                f"watched directory must not be a symbolic link: {folder}"
+            )
+        if not stat.S_ISDIR(info.st_mode):
+            raise ScheduleError(f"watched directory does not exist: {folder}")
+
+
 def install_schedule(
     config: ScheduleConfig,
     *,
@@ -399,10 +420,7 @@ def install_schedule(
     environment: Mapping[str, str] | None = None,
 ) -> Path:
     """Validate *config*, save it, and install the daily LaunchAgent via ``launchd_agent``."""
-    _validate_config(config)
-    for folder in config.paths:
-        if not folder.is_dir():
-            raise ScheduleError(f"watched directory does not exist: {folder}")
+    validate_install_target(config)
     save_config(config_path, config)
     resolved_env = (
         agent_environment(Path.home(), LIVE_FSTAB)

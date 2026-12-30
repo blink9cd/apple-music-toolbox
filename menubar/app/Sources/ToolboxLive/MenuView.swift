@@ -1,6 +1,6 @@
 // The menu window: TitleRow, RUNNER section, JOBS section (a ProblemRow per job,
-// acknowledged in place), actions (Open Toolbox Window, Open Status Window, Refresh Now,
-// Run Now for installed scheduled jobs, Open Scrobbler Log), Settings disclosure, and Quit.
+// acknowledged in place), actions (Open toolbox window, Open status page, Refresh now,
+// Run Now for installed scheduled jobs), Settings disclosure, and Quit.
 //
 // Excluded from coverage as a real-host seam: SwiftUI layout wiring only.
 import AppKit
@@ -74,12 +74,6 @@ public struct MenuView: View {
             }
             .padding(.leading, 22)
           }
-          if row.id == "scrobbler" && scrobblerMentionsLegacy(row) {
-            Button("Retire Legacy") { state.manageComponent(.scrobbler, action: .retireLegacy) }
-              .disabled(!state.canRunCommands || state.panel.lifecycleBusy)
-              .buttonStyle(.link)
-              .padding(.leading, 22)
-          }
         }
         if state.menu.hiddenCount > 0 {
           MenuItem(
@@ -118,13 +112,6 @@ public struct MenuView: View {
     return rowMentionsLegacy(row)
   }
 
-  private func scrobblerMentionsLegacy(_ row: JobRow) -> Bool {
-    if let snap = state.standing.snapshot?.jobs.first(where: { $0.id == "scrobbler" }) {
-      return LifecycleAction.suggestsRetireLegacy(snap.reasons + [snap.summary])
-    }
-    return rowMentionsLegacy(row)
-  }
-
   private func rowMentionsLegacy(_ row: JobRow) -> Bool {
     let lines = [row.detail] + (row.help?.split(whereSeparator: \.isNewline).map(String.init) ?? [])
     return LifecycleAction.suggestsRetireLegacy(lines)
@@ -146,7 +133,7 @@ public struct MenuView: View {
   private var actions: some View {
     MenuGroup {
       MenuItem(
-        title: "Open Toolbox Window",
+        title: "Open toolbox window",
         symbol: "macwindow",
         shortcut: "o"
       ) {
@@ -154,14 +141,14 @@ public struct MenuView: View {
         NSApp.activate()
       }
       MenuItem(
-        title: "Open HTML Status Report",
+        title: "Open status page",
         symbol: "doc.text.magnifyingglass"
       ) { state.openStatusWindow() }
       if let failure = state.openStatusFailure {
         dismissableNote(failure) { state.dismissOpenStatusFailure() }
       }
       MenuItem(
-        title: "Refresh Now",
+        title: "Refresh now",
         symbol: "arrow.clockwise",
         trailingText: state.refreshing ? "Refreshing…" : nil,
         closes: false,
@@ -177,7 +164,7 @@ public struct MenuView: View {
       ForEach(state.menu.installedScheduledJobs, id: \.id) { job in
         let key = AppState.kickstartKey(job.label)
         MenuItem(
-          title: "Run \(job.title) Now",
+          title: "Run \(job.title) now",
           symbol: "play.fill",
           trailingText: state.pending.contains(key) ? "Running…" : nil,
           closes: false,
@@ -187,16 +174,11 @@ public struct MenuView: View {
           HStack(spacing: 0) {
             NoteLine(text: failure)
             Spacer(minLength: 0)
-            AcknowledgeButton(name: "Run \(job.title) Now") { state.clearFailure(key) }
+            AcknowledgeButton(name: "Run \(job.title) now") { state.clearFailure(key) }
           }
           .padding(.trailing, 6)
         }
       }
-      MenuItem(
-        title: "Open Scrobbler Log",
-        symbol: "doc.plaintext",
-        enabled: state.canOpenScrobblerLog
-      ) { state.openScrobblerLog() }
       if case .failure(let problem) = state.settings {
         dismissableNote(problem.text, label: "Open Folder") { state.openSettingsFolder() }
       }

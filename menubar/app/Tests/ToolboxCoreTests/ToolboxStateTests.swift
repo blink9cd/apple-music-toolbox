@@ -10,13 +10,13 @@ private func sampleStateJSON(
   marks: [String: Any] = [:]
 ) -> Data {
   let job: [String: Any] = [
-    "id": "scrobbler",
-    "title": "Scrobbler",
-    "label": "local.listensmith.scrobbler",
-    "kind": "daemon",
+    "id": "curation_export",
+    "title": "Curation Export",
+    "label": "local.music-curation-export.daily",
+    "kind": "scheduled",
     "installed": true,
     "verdict": "healthy",
-    "summary": "Healthy: idle, queue empty",
+    "summary": "Healthy: latest snapshot current",
     "reasons": [],
     "last_activity_at": lastActivity,
     "schedule": scheduleValue,
@@ -53,7 +53,7 @@ private func sampleStateJSON(
   #expect(state.runner.appPath == "/Applications/Apple Music Toolbox Runner.app")
   #expect(state.jobs.count == 1)
   #expect(state.jobs[0].verdict == .healthy)
-  #expect(state.jobs[0].kind == .daemon)
+  #expect(state.jobs[0].kind == .scheduled)
   #expect(state.jobs[0].lastActivityAt != nil)
   #expect(state.jobs[0].schedule == nil)
   #expect(state.jobs[0].logPath == "/var/tmp/err.log")
@@ -162,13 +162,9 @@ private func sampleStateJSON(
   }
 }
 
-@Test func runnerProbeWordAndNowPlayingDisplayCoverEdgeCases() {
+@Test func runnerProbeWordCoversEdgeCases() {
   let missingRunner = RunnerSnapshot(
     installed: false, healthy: false, summary: "Missing", appPath: nil)
   #expect(missingRunner.light == .attention)
   #expect(missingRunner.word == "Not installed")
-
-  #expect(NowPlaying(artistName: "A", trackName: "T", releaseName: nil).displayText == "A - T")
-  #expect(NowPlaying(artistName: nil, trackName: "T", releaseName: "").displayText == "T")
-  #expect(NowPlaying(artistName: "", trackName: nil, releaseName: "Album").displayText == nil)
 }

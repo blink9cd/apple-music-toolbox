@@ -37,8 +37,9 @@ ALLOWLIST_FILE: Path = Path(__file__).resolve().parents[1] / "allowlist.json"
 INFO_KEY: Final = "AMTRunnerAllowlist"
 #: The allowlist file's one key.
 _SCRIPTS_KEY: Final = "scripts"
-#: The Swift runner's own words for each refusal, so both halves say the same thing.
-NOT_ALLOWED: Final = "not in the runner's allowlist: {path}"
+#: Refusal words omitting raw filesystem paths (unlike Swift's RunnerError.notAllowed).
+NOT_ALLOWED: Final = "the {role} is not in the runner's allowlist"
+#: Refusal words shared with the Swift runner.
 UNREADABLE: Final = "the runner's allowlist is missing or malformed"
 
 
@@ -95,6 +96,15 @@ def _script_path(entry: str, root: Path, is_file: Callable[[Path], bool]) -> str
     script = root / relative
     if not is_file(script):
         raise Refused(f"the allowlist's {entry} is not a file in {root}")
+    try:
+        resolved_root = root.resolve()
+        resolved_script = script.resolve()
+    except OSError as error:
+        raise Refused(
+            f"the allowlist's {entry} could not be resolved: {error}"
+        ) from None
+    if not resolved_script.is_relative_to(resolved_root):
+        raise Refused(f"the allowlist's {entry} resolves outside {root}")
     return str(script)
 
 
@@ -168,6 +178,6 @@ def from_info_value(value: object) -> Allowlist | None:
 def check(allowlist: Allowlist, *, python: str, script: str) -> None:
     """Refused unless `python` and `script` each match an entry exactly."""
     if python != allowlist["python"]:
-        raise Refused(NOT_ALLOWED.format(path=python))
+        raise Refused(NOT_ALLOWED.format(role="interpreter"))
     if script not in allowlist["scripts"]:
-        raise Refused(NOT_ALLOWED.format(path=script))
+        raise Refused(NOT_ALLOWED.format(role="script"))

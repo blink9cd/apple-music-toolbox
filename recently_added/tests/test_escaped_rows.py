@@ -67,9 +67,10 @@ class SharedEscapeTest(unittest.TestCase):
         self.assertTrue(script.startswith(recently_added._ESCAPE_HANDLER))
         self.assertIn(
             " & tab & (my escapedText(album artist of t))"
-            " & tab & (my escapedText(album of t)) & linefeed",
+            " & tab & (my escapedText(album of t))",
             script,
         )
+        self.assertIn("set AppleScript's text item delimiters to linefeed", script)
 
     def test_the_escapes_are_the_shared_ones(self) -> None:
         self.assertEqual(dict(recently_added._ESCAPES), dict(script_text.ESCAPES))

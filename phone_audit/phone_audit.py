@@ -126,9 +126,15 @@ Exit codes:
 
 
 def _udid(text: str) -> str:
-    """A ``--udid`` value: refused when empty, as afcclient refuses it."""
-    if not text:
-        raise argparse.ArgumentTypeError("must not be empty")
+    """A ``--udid`` value: refused when empty, option-like, or holding control chars."""
+    if (
+        not text
+        or text.startswith("-")
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+    ):
+        raise argparse.ArgumentTypeError(
+            "must not be empty, start with '-', or hold control characters"
+        )
     return text
 
 

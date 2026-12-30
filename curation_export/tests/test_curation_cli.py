@@ -325,7 +325,7 @@ class ExportModeTest(CliCase):
         with mock.patch.object(
             store,
             "write_single_file",
-            side_effect=store.StoreError("snapshot failed read-back validation"),
+            side_effect=store.ReadBackError("snapshot failed read-back validation"),
         ):
             code, _o, _e, _ = self.run_cli(
                 ["--mode", "export", "--output", str(self.root / "rb.json")]

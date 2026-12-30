@@ -19,6 +19,7 @@ import errno
 import os
 import stat
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
@@ -36,41 +37,64 @@ _FOLDER_MODE: Final = 0o700
 
 if sys.platform != "win32":  # pragma: only-on posix
 
+    def _private_dir_anchor(target: Path) -> tuple[Path, tuple[str, ...]]:
+        """Return a safe resolved anchor and every path component below it."""
+        home = Path.home().resolve()
+        if target.is_relative_to(home):
+            return home, target.relative_to(home).parts
+        tmp_raw = Path(os.path.abspath(tempfile.gettempdir()))
+        tmp_real = tmp_raw.resolve()
+        if target.is_relative_to(tmp_real):
+            return tmp_real, target.relative_to(tmp_real).parts
+        if target.is_relative_to(tmp_raw):
+            return tmp_real, target.relative_to(tmp_raw).parts
+        return Path(target.anchor), target.parts[1:]
+
     def _open_private_dir(folder: Path) -> int:
         """Create `folder` and missing parents at 0700 without following links; return dir fd."""
         target = Path(os.path.abspath(folder))
         if target == target.parent:  # pragma: no cover - filesystem root
             return os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        base = target.parent
-        names = [target.name]
-        while not os.path.lexists(base) and base != base.parent:
-            names.insert(0, base.name)
-            base = base.parent
+        base, names = _private_dir_anchor(target)
+        uid = os.getuid()
         parent_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC
         current = base
         try:
-            for name in names:
+            for index, name in enumerate(names):
                 current = current / name
+                created = False
                 try:
                     os.mkdir(name, _FOLDER_MODE, dir_fd=parent_fd)
+                    created = True
                 except FileExistsError:
                     pass
-                child_fd = os.open(
-                    name,
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC,
-                    dir_fd=parent_fd,
-                )
+                child_fd = os.open(name, flags, dir_fd=parent_fd)
                 os.close(parent_fd)
                 parent_fd = child_fd
                 info = os.fstat(parent_fd)
-                if info.st_uid != os.getuid():
-                    raise PermissionError(
-                        errno.EPERM,
-                        "state folder is owned by another user",
-                        str(current),
-                    )
-                if stat.S_IMODE(info.st_mode) & ~_FOLDER_MODE:
-                    os.fchmod(parent_fd, _FOLDER_MODE)
+                if created or index == len(names) - 1:
+                    if info.st_uid != uid:
+                        raise PermissionError(
+                            errno.EPERM,
+                            "state folder is owned by another user",
+                            str(current),
+                        )
+                    if stat.S_IMODE(info.st_mode) & ~_FOLDER_MODE:
+                        os.fchmod(parent_fd, _FOLDER_MODE)
+                else:
+                    if info.st_uid not in (0, uid):
+                        raise PermissionError(
+                            errno.EPERM,
+                            "state folder is owned by another user",
+                            str(current),
+                        )
+                    if stat.S_IMODE(info.st_mode) & 0o022:
+                        raise PermissionError(
+                            errno.EPERM,
+                            "parent directory is group or world writable",
+                            str(current),
+                        )
         except BaseException:
             os.close(parent_fd)
             raise

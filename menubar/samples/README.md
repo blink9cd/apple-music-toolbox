@@ -1,15 +1,17 @@
 # menubar samples
 
 Hand-verification fixtures for `menubar/`. All paths and
-metadata are placeholders; nothing references a real machine or library.
+metadata are placeholders (including `~` in `settings.json` and `state.json`, which is a
+literal placeholder rather than an expanded home directory); nothing references a real
+machine or library.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `settings.json` | Format-1 tray settings written by `--mode install`. |
-| `state.json` | Format-1 unified snapshot of Runner plus all four toolbox jobs (`scrobbler`, `curation_export`, `backup_check`, and `play_count_baseline`). Curation Export's probe was slow, so it keeps its last answer: `slow` is true and `answered_at` is earlier than `generated_at`. |
-| `status.html` | Read-only five-tab HTML status report rendered directly from `state.json` via `amt_status_html.render_html`. |
+| `state.json` | Format-1 unified snapshot of Runner plus all three toolbox jobs (`curation_export`, `backup_check`, and `play_count_baseline`). Curation Export's probe was slow, so it keeps its last answer: `slow` is true and `answered_at` is earlier than `generated_at`. |
+| `status.html` | Read-only four-tab HTML status report rendered directly from `state.json` via `amt_status_html.render_html`. |
 
 ## Hand verification
 

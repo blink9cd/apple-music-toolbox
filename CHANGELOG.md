@@ -2,6 +2,47 @@
 
 Notable changes to this project, newest first.
 
+## 0.7.2 - 2026-12-29
+
+### Fixed
+
+- Hardened private directory creation (`_ensure_private_dir` and `_open_private_dir`) across
+  `play_count_baseline`, `curation_export`, `backup_check`, and `menubar` so every directory
+  component below the resolved home or root anchor is opened with `O_NOFOLLOW | O_DIRECTORY`
+  and verified for ownership and mode.
+- `play_count_baseline`: deduplicated offline `pending/` spool writes against both
+  `last_hash` and the latest queued snapshot, added spool file-count and total-byte caps,
+  checked both group and world write bits (`0o022`) in `baseline_pending`, reused
+  `open_pending_session` in `baseline_status`, validated `tracks` type before hashing, and
+  fixed `KeyboardInterrupt` reporting.
+- `curation_export` and `backup_check`: rejected symlinked output and watched paths via
+  `lstat` and `is_link_like` before saving `config.json`, validated configs before calling
+  `locate_runner`, clamped future-dated snapshot display ages to zero, replaced brittle
+  substring error checks with a dedicated `StoreError` subclass, and sorted `unchecked`
+  lists.
+- `runner`: verified resolved script paths stay inside the repository root in
+  `run_allowlist`, nested `RunnerLiveTests` in a shared serialized Swift Testing suite,
+  avoided false `ETIMEDOUT` reporting when `signal()` returns `SIG_ERR`, and wrapped
+  `OSError` in `ConfigError` during status reads.
+- `menubar`: replaced process-global `setenv("PATH", ...)` in `LiveSettingsLoader` with
+  per-command environment passing, added trusted-file checks to `loadPartialSettingsForRepair`,
+  persisted draft workflow inputs in `InteractiveState` across tab switches, rendered an
+  error banner in `OverviewTabView` when `snapshot` is absent, updated `openStatusWindow()`
+  and `openSettingsFolder()` behavior, reloaded settings or prompted relaunch on repair,
+  guarded `ConfigEditorTab` install actions when dirty or invalid, added accessibility labels
+  on inputs, gated "Retire Legacy" on legacy presence, pruned removed job IDs in
+  `StateWatch`, and used `lstat` with `is_link_like` in Python config, lifecycle, doctor,
+  and switch checks.
+- `recently_added`, `album_stats`, `phone_audit`, `library_audit`, and `tag_refresh`:
+  guarded non-positive counts in `_rank_albums`, escaped unsafe characters in `album_stats`,
+  hardened `afc_calls` and `phone_audit` option/UDID validation and newline splitting,
+  rejected `bool` values in `phone_db`, skipped carriage-return paths in `report_file`,
+  shared recovery probe budgets and used list accumulation in `recently_added`, rejected
+  identical `--missing-list` and `--remaining-list` paths, and pinned `contract` extras in
+  `test_public_pins`.
+- Reconciled export rules (`edits.toml`, `gate_policy.toml`, `test_bootstrap.py`), public
+  config, `.swiftlint.yml`, and documentation for the four-tab, scrobbler-free toolbox.
+
 ## 0.7.1 - 2026-12-26
 
 ### Fixed

@@ -9,7 +9,6 @@ private let paritySettings = ToolboxSettings(
   menubarScript: "/opt/toolbox/menubar/menubar.py",
   stateFile: "/var/tmp/amt/state.json",
   statusHTML: "/var/tmp/amt/status.html",
-  scrobblerLog: "/var/tmp/amt/err.log",
   watchPaths: [])
 
 @Test func lifecycleAndRepairCommandsMatchCLIShape() {
@@ -45,26 +44,11 @@ private let paritySettings = ToolboxSettings(
   #expect(SystemSettingsPane.fullDiskAccess.url.scheme == "x-apple.systempreferences")
   #expect(SystemSettingsPane.automation.buttonTitle == "Open Automation Settings")
   #expect(SystemSettingsPane.fullDiskAccess.buttonTitle == "Open Full Disk Access Settings")
-  #expect(LifecycleTarget.allCases.count == 6)
+  #expect(LifecycleTarget.allCases.count == 5)
   for target in LifecycleTarget.allCases {
     #expect(target.id == target.rawValue)
     #expect(!target.title.isEmpty)
   }
-}
-
-@Test func scrobblerPortConfigValidatesAndDecodes() throws {
-  let valid = ScrobblerPortConfig(storePort: 47831, relayPort: 47832)
-  #expect(valid.validationErrors().isEmpty)
-  #expect(try valid.encodedJSON().contains("\"store_port\":47831"))
-  #expect(ScrobblerPortConfig(storePort: 80, relayPort: 47832).validationErrors().count == 1)
-  #expect(ScrobblerPortConfig(storePort: 47831, relayPort: 70000).validationErrors().count == 1)
-  #expect(ScrobblerPortConfig(storePort: 48000, relayPort: 48000).validationErrors().count == 1)
-  let raw = Data(
-    (#"{"target":"scrobbler","exists":true,"path":"/tmp/s.json","#
-      + #""config":{"store_port":48001,"relay_port":48002}}"#).utf8)
-  let env = try ToolboxDecoders.decodeScrobblerConfig(raw)
-  #expect(env.config.storePort == 48001)
-  #expect(env.config.relayPort == 48002)
 }
 
 @Test func workflowExtrasAndExportOkOpenOutputWork() throws {
@@ -162,7 +146,7 @@ private let paritySettings = ToolboxSettings(
   #expect(directCheck.actionID == "repair")
 }
 
-private let telemetryStateJSON = Data(
+private let runnerReasonsStateJSON = Data(
   """
   {
     "format": 1,
@@ -181,32 +165,22 @@ private let telemetryStateJSON = Data(
     },
     "jobs": [
       {
-        "id": "scrobbler", "title": "Scrobbler", "label": "local.listensmith.scrobbler",
-        "kind": "daemon", "installed": true, "verdict": "healthy", "summary": "ok",
-        "reasons": [], "last_activity_at": null, "schedule": null, "log_path": null,
-        "details": {
-          "now_playing": {"artist_name": "A", "track_name": "T", "release_name": "R"},
-          "music_running": true, "playing": true, "queue_backlog": 3,
-          "unrecordable_count": 2, "heartbeat_at": "2026-12-13T15:59:50Z",
-          "automation_denied": false
-        }
+        "id": "curation_export", "title": "Curation Export",
+        "label": "local.music-curation-export.daily",
+        "kind": "scheduled", "installed": true, "verdict": "healthy", "summary": "ok",
+        "reasons": [], "last_activity_at": null, "schedule": null, "log_path": null
       }
     ]
   }
   """.utf8)
 
-@Test func telemetryDetailsAndRunnerReasonsDecodeCleanly() throws {
-  guard case .loaded(let state) = ToolboxState.read(.data(telemetryStateJSON)) else {
+@Test func runnerReasonsDecodeCleanly() throws {
+  guard case .loaded(let state) = ToolboxState.read(.data(runnerReasonsStateJSON)) else {
     Issue.record("expected state to load")
     return
   }
   #expect(state.runner.reasons == ["signature fails", "earlier copy remains"])
   #expect(state.runner.problems.count == 1)
-  let details = state.jobs[0].details
-  #expect(details?.nowPlaying?.displayText == "A - T (R)")
-  #expect(details?.queueBacklog == 3)
-  #expect(details?.unrecordableCount == 2)
-  #expect(details?.heartbeatAt == "2026-12-13T15:59:50Z")
 
   var watch = StateWatch()
   let standing = watch.read(.loaded(state), at: 0)
@@ -220,50 +194,8 @@ private let telemetryStateJSON = Data(
   #expect(menu.acknowledgeable == 1)
 }
 
-@Test func legacyCopyDetectionMatchesRunnerAndScrobblerWording() {
+@Test func legacyCopyDetectionMatchesRunnerWording() {
   #expect(LifecycleAction.suggestsRetireLegacy("an earlier copy remains at /x"))
   #expect(LifecycleAction.suggestsRetireLegacy(["ok", "use Retire Legacy in the Toolbox app"]))
   #expect(!LifecycleAction.suggestsRetireLegacy(["Runner signed and ready"]))
-}
-
-@Test func lenientDetailsAndNowPlayingDecodePastMistypedFields() {
-  let stateData = Data(
-    """
-    {
-      "format": 1,
-      "generated_at": "2026-12-13T16:00:00Z",
-      "runner": {"installed": true, "healthy": true, "summary": "ready"},
-      "jobs": [
-        {
-          "id": "scrobbler", "title": "Scrobbler", "label": "local.a", "kind": "daemon",
-          "installed": true, "verdict": "healthy", "summary": "ok", "reasons": [],
-          "details": {
-            "now_playing": {"artist_name": "A", "track_name": 42, "release_name": "R"},
-            "queue_backlog": "many",
-            "heartbeat_at": "2026-12-13T15:59:50Z"
-          }
-        },
-        {
-          "id": "backup_check", "title": "Backup", "label": "local.b", "kind": "scheduled",
-          "installed": true, "verdict": "healthy", "summary": "ok", "reasons": [],
-          "details": ["not-an-object"]
-        },
-        {
-          "id": "curation_export", "title": "Curation", "label": "local.c", "kind": "scheduled",
-          "installed": true, "verdict": "healthy", "summary": "ok", "reasons": [],
-          "details": {"now_playing": ["not-an-object"]}
-        }
-      ]
-    }
-    """.utf8)
-  guard case .loaded(let state) = ToolboxState.read(.data(stateData)) else {
-    Issue.record("mistyped details must not discard state.json")
-    return
-  }
-  #expect(state.jobs[0].details?.queueBacklog == nil)
-  #expect(state.jobs[0].details?.heartbeatAt == "2026-12-13T15:59:50Z")
-  #expect(state.jobs[0].details?.nowPlaying?.artistName == "A")
-  #expect(state.jobs[0].details?.nowPlaying?.trackName == nil)
-  #expect(state.jobs[1].details == JobDetails())
-  #expect(state.jobs[2].details?.nowPlaying == NowPlaying())
 }

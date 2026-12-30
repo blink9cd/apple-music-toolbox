@@ -146,13 +146,17 @@ def _text(value: object) -> str:
 
 
 def _number(value: object) -> int:
-    """A database value as a whole number: 0 for NULL or anything not an integer."""
-    return value if isinstance(value, int) else 0
+    """A database value as a whole number: 0 for NULL, bool, or anything not an integer."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _size(value: object) -> int | None:
-    """An expected size: None when it is not a positive integer."""
-    return value if isinstance(value, int) and value > 0 else None
+    """An expected size: None when it is not a positive integer (rejecting bool)."""
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        else None
+    )
 
 
 def _sync_folder(base_path: object) -> str | None:

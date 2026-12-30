@@ -204,6 +204,28 @@ class CurationConfigTest(unittest.TestCase):
             with self.assertRaises(amt_config.ConfigError):
                 amt_config.get_config(home, "curation_export")
 
+    def test_get_wraps_permission_error_as_config_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg_path = amt_config.config_path(home, "curation_export")
+            real_exists = Path.exists
+
+            def deny_cfg_exists(path_self: Path) -> bool:
+                if path_self == cfg_path:
+                    raise PermissionError("access denied")
+                return real_exists(path_self)
+
+            with (
+                mock.patch.object(Path, "exists", deny_cfg_exists),
+                mock.patch.object(
+                    amt_config.atomic_write,
+                    "read_bytes_nofollow",
+                    side_effect=PermissionError("access denied"),
+                ),
+                self.assertRaises(amt_config.ConfigError),
+            ):
+                amt_config.get_config(home, "curation_export")
+
     def test_get_handles_recursion_error_and_set_refuses_symlink_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -314,34 +336,6 @@ class BaselineConfigTest(unittest.TestCase):
             for case in bad_cases:
                 with self.assertRaises(amt_config.ConfigError):
                     amt_config.set_config(home, "play_count_baseline", case)
-
-
-class ScrobblerConfigTest(unittest.TestCase):
-    """`get_config` and `set_config` for `scrobbler` (`scrobbler.json`)."""
-
-    def test_round_trip_and_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            default = amt_config.get_config(home, "scrobbler")
-            self.assertFalse(default["exists"])
-            self.assertEqual(
-                default["config"], {"store_port": 47831, "relay_port": 47832}
-            )
-            payload = {"store_port": 48100, "relay_port": 48101}
-            saved = amt_config.set_config(home, "scrobbler", payload)
-            self.assertTrue(saved["saved"])
-            loaded = amt_config.get_config(home, "scrobbler")
-            self.assertTrue(loaded["exists"])
-            self.assertEqual(loaded["config"], payload)
-            for bad in (
-                {"store_port": 80, "relay_port": 47832},
-                {"store_port": 47831, "relay_port": 47831},
-                {"store_port": 47831, "relay_port": 70000},
-                {"store_port": True, "relay_port": 47832},
-                {"store_port": 47831, "relay_port": 47832, "extra": 1},
-            ):
-                with self.assertRaises(amt_config.ConfigError):
-                    amt_config.set_config(home, "scrobbler", bad)
 
 
 if __name__ == "__main__":

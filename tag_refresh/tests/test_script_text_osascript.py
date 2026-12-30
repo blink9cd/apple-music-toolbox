@@ -39,7 +39,6 @@ import music_calls  # noqa: E402 - import follows the sys.path bootstrap above
 import music_calls_list  # noqa: E402 - import follows the sys.path bootstrap above
 import recently_added  # noqa: E402 - import follows the sys.path bootstrap above
 import script_text  # noqa: E402 - import follows the sys.path bootstrap above
-from test_script_text import swift_escape_handler  # noqa: E402 - see the bootstrap
 
 #: macOS ships the AppleScript interpreter here, and only here.
 _OSASCRIPT = Path("/usr/bin/osascript")
@@ -129,7 +128,6 @@ def handler_in(script: str) -> str:
 _SOURCES: dict[str, Callable[[], str]] = {
     "the shared copy": lambda: script_text.ESCAPE_HANDLER,
     "the play-count listing": lambda: handler_in(baseline_calls.PLAY_COUNTS_SCRIPT),
-    "the scrobbler's snapshot": swift_escape_handler,
     "the track listing": lambda: handler_in(music_calls_list.LIST_TRACKS_SCRIPT),
     "the album lookup": lambda: handler_in(music_calls.LOOKUP_SCRIPT),
     "the recently added query": lambda: handler_in(recently_added._MUSIC_SCRIPT),

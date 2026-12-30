@@ -283,7 +283,7 @@ class PruneTests(_PruneCase):
             calls.append(path)
             if len(calls) == 1:
                 raise PermissionError(errno.EACCES, "Permission denied")
-            real_rmtree(path, **kwargs)  # type: ignore[call-overload]  # rmtree's own
+            real_rmtree(path, **kwargs)  # type: ignore[arg-type, call-overload]  # rmtree's own
 
         flaky.avoids_symlink_attacks = True  # type: ignore[attr-defined]  # as rmtree
         with mock.patch.object(swgate_prune.shutil, "rmtree", flaky):

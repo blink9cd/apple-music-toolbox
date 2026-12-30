@@ -17,20 +17,7 @@ private let healthyStateJSON = """
     },
     "jobs": [
       {
-        "id": "scrobbler",
-        "title": "Scrobbler",
-        "label": "local.listensmith.scrobbler",
-        "kind": "daemon",
-        "installed": true,
-        "verdict": "healthy",
-        "summary": "Healthy",
-        "reasons": [],
-        "last_activity_at": "2026-12-13T15:59:00Z",
-        "schedule": null,
-        "log_path": "/var/tmp/err.log"
-      },
-      {
-        "id": "curation",
+        "id": "curation_export",
         "title": "Curation Export",
         "label": "local.music-curation-export.daily",
         "kind": "scheduled",
@@ -73,10 +60,11 @@ private let healthyStateJSON = """
   // start() triggers print-disabled and an initial refresh.
   #expect(harness.runner.commands.count == 2)
   #expect(harness.state.refreshing)
-  harness.runner.answer(ScriptedRunner.success("\"local.listensmith.scrobbler\" => disabled\n"))
+  harness.runner.answer(
+    ScriptedRunner.success("\"local.music-curation-export.daily\" => disabled\n"))
   harness.runner.answer(ScriptedRunner.success())
   #expect(!harness.state.refreshing)
-  #expect(!harness.state.isAgentOn("local.listensmith.scrobbler"))
+  #expect(!harness.state.isAgentOn("local.music-curation-export.daily"))
 
   harness.state.menuOpened()
   // menuOpened triggers print-disabled + refresh.
@@ -85,7 +73,7 @@ private let healthyStateJSON = """
   harness.runner.answer(ScriptedRunner.success(""))
   harness.runner.answer(ScriptedRunner.success())
   #expect(!harness.state.refreshing)
-  #expect(harness.state.isAgentOn("local.listensmith.scrobbler"))
+  #expect(harness.state.isAgentOn("local.music-curation-export.daily"))
   harness.state.stop()
 }
 
@@ -105,15 +93,15 @@ private let healthyStateJSON = """
   #expect(!harness.state.pending.contains(AppState.kickstartKey(ToolboxSettings.curationLabel)))
 
   // Switch agent runs switch command then refreshes launchd overrides.
-  harness.state.setAgent(label: ToolboxSettings.scrobblerLabel, on: false)
+  harness.state.setAgent(label: ToolboxSettings.backupLabel, on: false)
   #expect(harness.runner.commands.count == 2)
-  #expect(harness.state.pending.contains(AppState.switchKey(ToolboxSettings.scrobblerLabel)))
+  #expect(harness.state.pending.contains(AppState.switchKey(ToolboxSettings.backupLabel)))
   harness.runner.answer(ScriptedRunner.success())
   #expect(harness.runner.commands.count == 3)
   harness.runner.answer(
-    ScriptedRunner.success("\"local.listensmith.scrobbler\" => disabled\n"))
-  #expect(!harness.state.pending.contains(AppState.switchKey(ToolboxSettings.scrobblerLabel)))
-  #expect(!harness.state.isAgentOn(ToolboxSettings.scrobblerLabel))
+    ScriptedRunner.success("\"local.music-backup-check.daily\" => disabled\n"))
+  #expect(!harness.state.pending.contains(AppState.switchKey(ToolboxSettings.backupLabel)))
+  #expect(!harness.state.isAgentOn(ToolboxSettings.backupLabel))
 
   // Switching Start at login off quits after the command succeeds.
   harness.state.setLogin(on: false)
@@ -121,10 +109,6 @@ private let healthyStateJSON = """
   harness.runner.answer(ScriptedRunner.success())
   #expect(harness.recorder.quitCount == 1)
   harness.runner.answer(ScriptedRunner.success())
-
-  // Open scrobbler log routes through openPath.
-  harness.state.openScrobblerLog()
-  #expect(harness.recorder.openedPaths == [scratch.scrobblerLogPath])
 }
 
 @MainActor
@@ -142,36 +126,6 @@ private let healthyStateJSON = """
   #expect(harness.runner.commands.count == 1)
   harness.runner.answer(ScriptedRunner.success())
   #expect(harness.recorder.openedPaths == [scratch.statusHTMLPath])
-}
-
-@MainActor
-@Test func refusedListAndRetryActionsUpdateState() throws {
-  let scratch = try Scratch()
-  let harness = makeState(scratch, settings: .success(scratch.settings()))
-
-  harness.state.loadRefused()
-  #expect(harness.runner.commands.last == ToolboxCommands.refusedList(scratch.settings()))
-  let listJSON = """
-    {
-      "refused_dir": "/var/tmp/refused",
-      "entries": [{
-        "filename": "a.json", "size_bytes": 12, "listened_at": 1,
-        "artist_name": "A", "track_name": "T", "release_name": "", "findings": ["bad"]
-      }]
-    }
-    """
-  harness.runner.answer(ScriptedRunner.success(listJSON))
-  #expect(harness.state.panel.refusedEntries.count == 1)
-
-  harness.state.retryRefused(entry: "a.json")
-  let expectedRetry = ToolboxCommands.refusedRetry(scratch.settings(), entry: "a.json")
-  #expect(harness.runner.commands.last == expectedRetry)
-  harness.runner.answer(ScriptedRunner.success("{\"retried\":[\"a.json\"],\"failed\":[]}"))
-  harness.runner.answer(
-    ScriptedRunner.success("{\"refused_dir\":\"/var/tmp/refused\",\"entries\":[]}"))
-  harness.runner.answer(ScriptedRunner.success())
-  #expect(harness.state.panel.refusedEntries.isEmpty)
-  #expect(harness.state.panel.refusedMessage != nil)
 }
 
 @MainActor
@@ -201,20 +155,12 @@ private let healthyStateJSON = """
       "config": {"max_age_days": 7, "hour": 7, "minute": 15}
     }
     """
-  let scrobblerJSON = """
-    {
-      "target": "scrobbler", "exists": true, "path": "/tmp/scrobbler.json",
-      "config": {"store_port": 48001, "relay_port": 48002}
-    }
-    """
   harness.runner.answer(ScriptedRunner.success(backupJSON))
   harness.runner.answer(ScriptedRunner.success(curationJSON))
   harness.runner.answer(ScriptedRunner.success(baselineJSON))
-  harness.runner.answer(ScriptedRunner.success(scrobblerJSON))
   #expect(harness.state.panel.backupConfig.paths == ["/Music"])
   #expect(harness.state.panel.curationConfig.outputDir == "/Backups")
   #expect(harness.state.panel.baselineConfig.minute == 15)
-  #expect(harness.state.panel.scrobblerConfig.storePort == 48001)
 
   harness.state.saveBackupConfig(harness.state.panel.backupConfig)
   harness.runner.answer(ScriptedRunner.success("{\"saved\":true}"))

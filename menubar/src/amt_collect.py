@@ -1,13 +1,12 @@
 """Collect unified toolbox job and runner state and write `state.json` + `status.html`.
 
-Invokes each installed job's public CLI (`scrobbler.py status --json`,
-`--mode status --format json` of `curation_export.py`, `backup_check.py`, and
-`play_count_baseline.py`, and `runner.py status`), `PROBES_AT_ONCE` at a time, each
-under `COMMAND_TIMEOUT_S`, and reads each job's documented JSON files for five-tab status
-window details. An OS error or malformed output for one job marks only that job `"error"`
-without aborting the rest. A probe that ran late keeps the job's last answer from the
-previous `state.json`, marked `slow` (`amt_answers`), and never counts as a failure of
-its own.
+Invokes each installed job's public CLI (`--mode status --format json` of
+`curation_export.py`, `backup_check.py`, and `play_count_baseline.py`, and
+`runner.py status`), `PROBES_AT_ONCE` at a time, each under `COMMAND_TIMEOUT_S`, and
+reads each job's documented JSON files for four-tab status window details. An OS error or
+malformed output for one job marks only that job `"error"` without aborting the rest. A
+probe that ran late keeps the job's last answer from the previous `state.json`, marked
+`slow` (`amt_answers`), and never counts as a failure of its own.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `menubar_kit`,
 `signed_app`, `atomic_write`, and `status_page_kit` on `sys.path`.
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import Final
 
 import amt_answers
+import amt_config
 import amt_layout
 import amt_lock
 import amt_problems
@@ -32,12 +32,7 @@ import launchd_agent
 import mk_layout
 import status_page_kit as kit
 from amt_answers import COMMAND_TIMEOUT_S as COMMAND_TIMEOUT_S
-from amt_scrobbler_entry import (
-    SCROBBLER_ID,
-    scrobbler_answer,
-    scrobbler_details,
-    utc_iso,
-)
+from amt_answers import utc_iso
 from amt_snapshots import (
     read_json_dict as _read_json_dict,
 )
@@ -64,21 +59,12 @@ STATUS_HTML_NAME: Final = "status.html"
 RUNNER_APP_REL: Final = ("Applications", "Apple Music Toolbox Runner.app")
 _SUP: Final = ("Library", "Application Support")
 _AMT: Final = (*_SUP, "apple_music_toolbox")
-SCROBBLER_STATUS_REL: Final = (
-    *_SUP,
-    "listensmith",
-    "scrobbler",
-    "state",
-    "status.json",
-)
-SCROBBLER_LOG_REL: Final = (*_SUP, "listensmith", "scrobbler", "logs", "err.log")
 CURATION_CONFIG_REL: Final = (*_AMT, "curation_export", "config.json")
 BACKUP_CONFIG_REL: Final = (*_AMT, "backup_check", "config.json")
 BACKUP_STATUS_REL: Final = (*_AMT, "backup_check", "status.json")
 BASELINE_CONFIG_REL: Final = (*_AMT, "play_count_baseline", "config.json")
 BASELINE_STATE_REL: Final = (*_AMT, "play_count_baseline", "state.json")
 BASELINE_PENDING_REL: Final = (*_AMT, "play_count_baseline", "pending")
-_SCROB_META: Final = (SCROBBLER_ID, "Scrobbler", "daemon")
 _CURATION_META: Final = ("curation_export", "Curation Export", "scheduled")
 _BACKUP_META: Final = ("backup_check", "Backup Check", "scheduled")
 _BASELINE_META: Final = ("play_count_baseline", "Play Count Baseline", "scheduled")
@@ -183,7 +169,7 @@ def _collect_runner(
     """Collect installed/signed status for `Apple Music Toolbox Runner.app`."""
     app_path = host.home.joinpath(*RUNNER_APP_REL)
     at = utc_iso(now)
-    if not app_path.is_dir():
+    if not amt_config.is_real_dir(app_path):
         return amt_runner_entry.runner_dict(
             False, False, "Runner not installed", app_path, answered_at=None
         )
@@ -217,40 +203,6 @@ def _not_installed(
     return _job(meta, label, absent, None, log_path=log_path)
 
 
-def _collect_scrobbler(
-    host: Host,
-    layout: mk_layout.Layout,
-    *,
-    python: str,
-    toolbox_root: Path,
-    now: datetime,
-    last: amt_answers.LastState,
-) -> dict[str, object]:
-    """Collect Scrobbler job state via `scrobbler.py status --json` and `status.json`."""
-    label = layout.extras[amt_layout.SCROBBLER_LABEL_KEY]
-    log_path = str(host.home.joinpath(*SCROBBLER_LOG_REL))
-    plist = layout.paths(host.home).launch_agents_dir / f"{label}.plist"
-    if not plist.is_file():
-        return _not_installed(_SCROB_META, label, log_path)
-    script = amt_layout.sibling_tool(toolbox_root, "scrobbler", "scrobbler.py")
-    argv = [python, str(script), "status", "--json"]
-    probe = amt_answers.run_probe(host, argv, cwd=toolbox_root, name="Scrobbler status")
-    answer, rows = scrobbler_answer(probe, last)
-    if answer is None:
-        return _not_installed(_SCROB_META, label, log_path)
-    status_doc = _read_json_dict(host.home.joinpath(*SCROBBLER_STATUS_REL))
-    details, last_activity = scrobbler_details(status_doc, rows)
-    return _job(
-        _SCROB_META,
-        label,
-        answer,
-        now,
-        last_activity_at=last_activity,
-        log_path=log_path,
-        details=details,
-    )
-
-
 def _probe_sibling(
     host: Host,
     layout: mk_layout.Layout,
@@ -266,7 +218,9 @@ def _probe_sibling(
     The job's id names its tool's folder and script.
     """
     label = layout.extras[label_key]
-    if not (layout.paths(host.home).launch_agents_dir / f"{label}.plist").is_file():
+    if not amt_config.is_real_file(
+        layout.paths(host.home).launch_agents_dir / f"{label}.plist"
+    ):
         return None
     job_id, title, _ = meta
     script = amt_layout.sibling_tool(toolbox_root, job_id, f"{job_id}.py")
@@ -393,7 +347,7 @@ def collect_state(
     now: datetime,
     last: amt_answers.LastState | None = None,
 ) -> dict[str, object]:
-    """Collect runner and all four job snapshots into a format-1 state dict.
+    """Collect runner and all three job snapshots into a format-1 state dict.
 
     `last` is the state before this one, whose answers the slow probes keep.
     """
@@ -409,29 +363,18 @@ def collect_state(
         )
         jobs = [
             pool.submit(
-                _collect_scrobbler,
+                _collect_scheduled,
                 host,
                 layout,
                 python=python,
                 toolbox_root=toolbox_root,
                 now=now,
                 last=before,
-            ),
-            *(
-                pool.submit(
-                    _collect_scheduled,
-                    host,
-                    layout,
-                    python=python,
-                    toolbox_root=toolbox_root,
-                    now=now,
-                    last=before,
-                    meta=meta,
-                    label_key=label_key,
-                    load_details=loader,
-                )
-                for meta, label_key, loader in _SCHEDULED_SPECS
-            ),
+                meta=meta,
+                label_key=label_key,
+                load_details=loader,
+            )
+            for meta, label_key, loader in _SCHEDULED_SPECS
         ]
         return {
             "format": STATE_FORMAT,

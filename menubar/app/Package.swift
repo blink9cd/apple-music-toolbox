@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
-// Apple Music Toolbox menu-bar tray: unified status for scrobbler, curation export, and
-// backup check, native template glyph, tested core, live layer, and executable.
+// Apple Music Toolbox menu-bar tray: unified status for curation export, backup check, and
+// play count baseline, native template glyph, tested core, live layer, and executable.
 import PackageDescription
 
 let package = Package(
@@ -26,6 +26,7 @@ let package = Package(
       dependencies: [
         "ToolboxCore",
         "ToolboxLive",
+        .product(name: "MenubarKitCore", package: "swift"),
         .product(name: "MenubarKitViews", package: "swift"),
       ]),
     .testTarget(

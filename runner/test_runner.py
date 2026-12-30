@@ -239,13 +239,17 @@ class LocateCommandTest(CommandCase):
     def test_an_interpreter_not_allowlisted_is_exit_2(self) -> None:
         self.kit.install_app()
         self.assertEqual(self.locate(fx.OTHER_PYTHON, str(self.kit.probe)), 2)
-        self.assertIn(fx.OTHER_PYTHON, self.error_line())
+        err = self.error_line()
+        self.assertEqual(err, "ERROR: the interpreter is not in the runner's allowlist")
+        self.assertNotIn(fx.OTHER_PYTHON, err)
 
     def test_a_script_not_allowlisted_is_exit_2(self) -> None:
         self.kit.install_app()
         other = str(self.kit.checkout / "elsewhere.py")
         self.assertEqual(self.locate(sys.executable, other), 2)
-        self.assertIn("not in the runner's allowlist", self.error_line())
+        err = self.error_line()
+        self.assertEqual(err, "ERROR: the script is not in the runner's allowlist")
+        self.assertNotIn(other, err)
 
     def test_both_paths_are_required(self) -> None:
         for given, missing in (("--python", "--script"), ("--script", "--python")):

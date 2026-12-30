@@ -1,6 +1,6 @@
-"""baseline_schema: a document checked against the scrobbler's copy of the contract.
+"""baseline_schema: a document checked against the local copy of the contract.
 
-Reads only the copy under ``scrobbler/contract/``: its baseline samples are the
+Reads only the copy under ``play_count_baseline/contract/``: its baseline samples are the
 reference, so a check that passed an invalid sample, or failed the valid one, fails
 here. The missing-extra path is reached by making the ``jsonschema`` and
 ``referencing`` imports fail, every other import untouched.
@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import baseline_schema as bs  # noqa: E402 - import follows the sys.path bootstrap above
 
-#: The scrobbler's checked copy of the contract, found independently of the module.
-_COPY_DIR = Path(__file__).resolve().parents[2] / "scrobbler" / "contract"
+#: The local checked copy of the contract, found independently of the module.
+_COPY_DIR = Path(__file__).resolve().parents[1] / "contract"
 _SAMPLES = _COPY_DIR / "samples"
 #: The schemas a baseline check reads, as the manifest names them.
 _BASELINE_SCHEMAS = ("schemas/baseline.schema.json", "schemas/common.schema.json")

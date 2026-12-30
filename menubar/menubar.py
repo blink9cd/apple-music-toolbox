@@ -2,8 +2,7 @@
 """menubar: command line for the Apple Music Toolbox menu-bar tray.
 
 Supported modes are ``version``, ``build``, ``install``, ``uninstall``, ``status``,
-``enable``, ``disable``, ``switch``, ``kickstart``, ``refresh``, ``refused-list``,
-``refused-retry``, ``refused-set-aside``, ``refused-put-back``, ``config-get``,
+``enable``, ``disable``, ``switch``, ``kickstart``, ``refresh``, ``config-get``,
 ``config-set``, ``run-workflow``, ``doctor``, ``manage-component``,
 ``repair-settings``, and ``fix-token-permissions``; see ``menubar.md`` and
 ``src/amt_*.py`` for details.
@@ -52,10 +51,6 @@ MODES: Final = (
     "switch",
     "kickstart",
     "refresh",
-    "refused-list",
-    "refused-retry",
-    "refused-set-aside",
-    "refused-put-back",
     "config-get",
     "config-set",
     "run-workflow",
@@ -89,14 +84,14 @@ EPILOG: Final = (
     "Run order: build (optional, to verify compilation), then install from the main "
     "checkout, never a linked worktree, with the interpreter the tray commands should "
     "run under; run refresh to generate state.json and status.html on demand. "
-    "switch toggles only the four declared toolbox jobs; kickstart triggers only "
+    "switch toggles only the three declared toolbox jobs; kickstart triggers only "
     "curation_export, backup_check, or play_count_baseline through launchctl. "
     "Exit codes: 0 done or, for status, healthy/off; 1 build, sign, launchd, kickstart, "
     "or filesystem failure, or, for status, needs attention; 2 usage error or refused, "
     "or, for status, cannot judge (including not installed); for switch, enable, and "
-    "disable, 0 switched and 2 could not; 75 try again: for status, kickstart, "
-    "refused-retry, refused-set-aside, and refused-put-back, a command only ran out of "
-    "time, and for refresh, another refresh is running; version always exits 0."
+    "disable, 0 switched and 2 could not; 75 try again: for status and kickstart, a "
+    "command only ran out of time, and for refresh, another refresh is running; version "
+    "always exits 0."
 )
 
 
@@ -204,29 +199,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--entry",
-        default=None,
-        metavar="FILENAME",
-        help=(
-            "for --mode refused-retry, refused-set-aside, or refused-put-back: the one "
-            "play's .json filename"
-        ),
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        default=None,
-        help=(
-            "for --mode refused-retry, refused-set-aside, or refused-put-back: every play"
-        ),
-    )
-    parser.add_argument(
         "--target",
         choices=CONFIG_TARGETS,
         default=None,
         help=(
             "for --mode config-get or --mode config-set: backup_check, "
-            "curation_export, play_count_baseline, or scrobbler"
+            "curation_export, or play_count_baseline"
         ),
     )
     parser.add_argument(

@@ -48,8 +48,10 @@ def _extra(config: Path, name: str) -> list[str]:
 class PublicPinsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.pins = _extra(_WORKING_CONFIG, "refresh_tags")
+        self.contract_pins = _extra(_WORKING_CONFIG, "contract")
         # Non-vacuous: an emptied reference would make both checks below pass.
         self.assertTrue(self.pins, "the `refresh_tags` extra names no pin")
+        self.assertTrue(self.contract_pins, "the `contract` extra names no pin")
 
     def test_the_published_test_extra_holds_every_refresh_tags_pin(self) -> None:
         published = _extra(_PUBLIC_CONFIG, "test")
@@ -65,6 +67,22 @@ class PublicPinsTest(unittest.TestCase):
     def test_the_published_refresh_tags_extra_matches_this_one(self) -> None:
         self.assertEqual(
             sorted(_extra(_PUBLIC_CONFIG, "refresh_tags")), sorted(self.pins)
+        )
+
+    def test_the_published_test_extra_holds_every_contract_pin(self) -> None:
+        published = _extra(_PUBLIC_CONFIG, "test")
+        for pin in self.contract_pins:
+            with self.subTest(pin=pin):
+                self.assertIn(
+                    pin,
+                    published,
+                    "the published `test` extra must list every `contract` pin "
+                    "exactly, or a standalone checkout's suites fail on the import",
+                )
+
+    def test_the_published_contract_extra_matches_this_one(self) -> None:
+        self.assertEqual(
+            sorted(_extra(_PUBLIC_CONFIG, "contract")), sorted(self.contract_pins)
         )
 
 

@@ -3,8 +3,8 @@
 Write Music.app's lifetime play count for every track in its library as one JSON file, a
 listensmith baseline that validates against the contract's `baseline.schema.json`.
 listensmith, the listen store this tool pairs with, is not yet published. The contract
-it writes to ships here, as the copy under `scrobbler/contract/` (its schemas included),
-so any store that implements that contract can load the file.
+it writes to ships here, as the copy under `play_count_baseline/contract/` (its schemas
+included), so any store that implements that contract can load the file.
 **Read-only**: it never writes to Music.app, never launches it, and never reads the
 library's files. macOS only.
 

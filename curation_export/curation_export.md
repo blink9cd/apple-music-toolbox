@@ -88,13 +88,14 @@ therefore exported with `kind: "smart"`, `rules_exported: false`, and their curr
 | `130` | Interrupted (Ctrl-C). |
 
 `status` makes every check whatever the others find. Its line is the first problem that
-decides the exit code, `2` before `1`; `--format json` prints them all as one JSON object, in
-the shape of the scrobbler's `status --json`. Each of its `reasons` has a `cause`, a topic
-(`config`, `folder`, `runner`, or `snapshot`) and what names the fault, which stays the same
-while the fault lasts: an old snapshot is named by its date, not its age. `unchecked` lists the
-topics nothing was learned about, as `runner` when its lookup ran late. The Apple Music Toolbox
-tray keeps an acknowledged problem quiet by both. It sends no one to a terminal, so a runner to
-reinstall is worded in the JSON as reinstalling the Runner from the Toolbox app.
+decides the exit code, `2` before `1`; `--format json` prints them all as one JSON object,
+using `status_report`'s shared status JSON schema. Each non-timeout entry in `reasons` (without
+`timed_out: true`) has a `cause`, a topic (`config`, `folder`, `runner`, or `snapshot`) and what
+names the fault, which stays the same while the fault lasts: an old snapshot is named by its
+date, not its age. `unchecked` lists the topics nothing was learned about, as `runner` when its
+lookup ran late. The Apple Music Toolbox tray keeps an acknowledged problem quiet by both. It
+sends no one to a terminal, so a runner to reinstall is worded in the JSON as reinstalling the
+Runner from the Toolbox app.
 
 Error messages from Music.app calls include only the stage, failure kind, and numeric
 AppleScript error code (when present); raw `osascript` stderr is never printed so track

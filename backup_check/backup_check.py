@@ -292,18 +292,19 @@ def _evaluate_checks(
 
         backup_folders.tell_counts(totals, found)
 
-    if reasons := found.texts(bp.CANNOT_JUDGE):
+    if deciding := found.texts(bp.CANNOT_JUDGE):
         code, status = EXIT_CANNOT, "cannot_judge"
-        summary = backup_schedule.single_line(f"cannot judge: {'; '.join(reasons)}")
-    elif reasons := found.texts(bp.ATTENTION):
+        summary = backup_schedule.single_line(f"cannot judge: {'; '.join(deciding)}")
+    elif deciding := found.texts(bp.ATTENTION):
         code, status = EXIT_ATTENTION, "attention"
-        summary = backup_schedule.single_line(f"attention: {'; '.join(reasons)}")
+        summary = backup_schedule.single_line(f"attention: {'; '.join(deciding)}")
     else:
         code, status = EXIT_OK, "ok"
         tail = latest.describe_age() if latest else "latest backup check disabled"
         summary = backup_schedule.single_line(
             f"ok: {len(paths)} folder(s), {totals.files_scanned} file(s), 0 offloaded, {tail}"
         )
+    reasons = [problem.text for problem in found.problems]
 
     return _CheckOutcome(
         checked_at=checked_at, exit_code=code, status=status, summary=summary,
@@ -364,6 +365,7 @@ def _run_install(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
         minute=args.minute,
     )
     try:
+        backup_schedule.validate_install_target(config)
         runner_exe = backup_schedule.locate_runner(
             wiring.runner_script, wiring.python_exe, wiring.script_path, run=wiring.run
         )

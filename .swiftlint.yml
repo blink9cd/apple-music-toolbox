@@ -1,9 +1,9 @@
 ---
-# The SwiftLint rule set for the scrobbler's Swift package: SwiftLint's own
+# The SwiftLint rule set for this repository's Swift packages: SwiftLint's own
 # defaults, with ONLY the default rules that contradict swift-format's default
 # output aligned or disabled. SwiftLint reads the nearest .swiftlint.yml above
 # the files it lints, so this file at the repository root is the one it finds
-# for scrobbler/app.
+# for runner/app and menubar/app.
 #
 # swift-format writes the layout and SwiftLint then judges it, so a SwiftLint
 # default that rejects swift-format's output fails every formatted file and

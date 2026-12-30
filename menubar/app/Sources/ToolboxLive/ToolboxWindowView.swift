@@ -1,5 +1,5 @@
 // Native interactive SwiftUI window for Apple Music Toolbox: sidebar tabs for Overview,
-// Scrobbler (telemetry + refused/), Config editing, one-click Workflows, and Doctor.
+// Config editing, one-click Workflows, and Doctor.
 //
 // Excluded from coverage as a real-host seam: SwiftUI layout wiring only.
 import AppKit
@@ -14,7 +14,7 @@ public enum ToolboxWindow {
   public static let id = "apple-music-toolbox-window"
 }
 
-/// Interactive five-tab window hosted by `AppleMusicToolboxApp`.
+/// Interactive four-tab window hosted by `AppleMusicToolboxApp`.
 public struct ToolboxWindowView: View {
   @ObservedObject var state: AppState
 
@@ -34,8 +34,6 @@ public struct ToolboxWindowView: View {
         switch state.panel.selectedTab {
         case .overview:
           OverviewTabView(state: state)
-        case .scrobbler:
-          ScrobblerRefusedTab(state: state)
         case .config:
           ConfigEditorTab(state: state)
         case .workflows:
@@ -48,7 +46,6 @@ public struct ToolboxWindowView: View {
     }
     .onAppear {
       state.reload()
-      state.loadRefused()
       state.loadConfigs()
       state.loadDoctor()
     }
@@ -79,6 +76,17 @@ private struct OverviewTabView: View {
               Button("Show Hidden") { state.showHiddenUninstalled() }
                 .buttonStyle(.link)
             }
+          }
+        } else {
+          if case .failure(let problem) = state.settings {
+            Text(problem.text)
+              .font(.callout)
+              .foregroundStyle(.red)
+          }
+          if let stateProblem = state.menu.stateProblem {
+            Text(stateProblem)
+              .font(.callout)
+              .foregroundStyle(.red)
           }
         }
       }
@@ -193,9 +201,6 @@ private struct OverviewTabView: View {
           if let schedule = snap.schedule {
             Text("Schedule: \(schedule.summary)").font(.caption).foregroundStyle(.secondary)
           }
-          if snap.id == "scrobbler", let details = snap.details {
-            scrobblerTelemetrySummary(details)
-          }
         }
         reasonLines(row)
       }
@@ -222,13 +227,6 @@ private struct OverviewTabView: View {
   }
 
   @ViewBuilder private func jobActionButtons(_ row: JobRow, snapshot: JobSnapshot?) -> some View {
-    if row.id == "scrobbler",
-      LifecycleAction.suggestsRetireLegacy(
-        snapshot.map { $0.reasons + [$0.summary] } ?? [row.detail])
-    {
-      Button("Retire Legacy") { state.manageComponent(.scrobbler, action: .retireLegacy) }
-        .disabled(!state.canRunCommands || state.panel.lifecycleBusy)
-    }
     if row.light == .off {
       Button("Turn On") { state.setAgent(label: row.label, on: true) }
         .disabled(!state.canRunCommands)
@@ -242,23 +240,6 @@ private struct OverviewTabView: View {
         state.kickstart(label: snap.label)
       }
       .disabled(!state.canRunCommands || state.pending.contains(key))
-    }
-  }
-
-  @ViewBuilder private func scrobblerTelemetrySummary(_ details: JobDetails) -> some View {
-    HStack(spacing: 12) {
-      if let now = details.nowPlaying?.displayText {
-        Text("Now: \(now)").font(.caption).foregroundStyle(.secondary)
-      }
-      if let backlog = details.queueBacklog {
-        Text("Queue: \(backlog)").font(.caption).foregroundStyle(.secondary)
-      }
-      if let unrec = details.unrecordableCount, unrec > 0 {
-        Text("Unrecordable: \(unrec)").font(.caption).foregroundStyle(.orange)
-      }
-      if let beat = details.heartbeatAt {
-        Text("Heartbeat: \(beat)").font(.caption).foregroundStyle(.secondary)
-      }
     }
   }
 

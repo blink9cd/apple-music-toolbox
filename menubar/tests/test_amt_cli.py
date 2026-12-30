@@ -83,7 +83,9 @@ class CliPairingTest(unittest.TestCase):
     def test_switch_requires_agent_and_state(self) -> None:
         self.assertEqual(self._run(["--mode", "switch"]), 2)
         self.assertEqual(
-            self._run(["--mode", "switch", "--agent", "local.listensmith.scrobbler"]),
+            self._run(
+                ["--mode", "switch", "--agent", "local.music-curation-export.daily"]
+            ),
             2,
         )
         self.assertEqual(self._run(["--mode", "switch", "--state", "on"]), 2)
@@ -96,7 +98,9 @@ class CliPairingTest(unittest.TestCase):
 
     def test_agent_forbidden_outside_switch_and_kickstart(self) -> None:
         self.assertEqual(
-            self._run(["--mode", "version", "--agent", "local.listensmith.scrobbler"]),
+            self._run(
+                ["--mode", "version", "--agent", "local.music-curation-export.daily"]
+            ),
             2,
         )
 
@@ -195,7 +199,11 @@ class CliDispatchTest(unittest.TestCase):
                     "format": 1,
                     "generated_at": "2026-12-13T16:00:00Z",
                     "jobs": [
-                        {"id": "scrobbler", "installed": True, "verdict": "healthy"}
+                        {
+                            "id": "curation_export",
+                            "installed": True,
+                            "verdict": "healthy",
+                        }
                     ],
                     # Problems that list each file make a file far past 64 KiB.
                     "padding": "x" * 200_000,
@@ -366,10 +374,6 @@ class CliDispatchTest(unittest.TestCase):
 
     def test_interactive_modes_pairing_and_dispatch(self) -> None:
         bad_invocations = [
-            ["--mode", "refused-retry"],
-            ["--mode", "refused-retry", "--entry", "a.json", "--all"],
-            ["--mode", "status", "--entry", "a.json"],
-            ["--mode", "status", "--all"],
             ["--mode", "config-get"],
             ["--mode", "status", "--target", "backup_check"],
             ["--mode", "config-set", "--target", "backup_check"],
@@ -381,21 +385,6 @@ class CliDispatchTest(unittest.TestCase):
         for argv in bad_invocations:
             rc = menubar.main(argv, host=self.kit.host)
             self.assertEqual(rc, 2, argv)
-
-        # refused-list & refused-retry
-        self.assertEqual(
-            menubar.main(["--mode", "refused-list"], host=self.kit.host), 0
-        )
-        for argv, rc, expected in (
-            (["--mode", "refused-retry", "--all"], 0, None),
-            (["--mode", "refused-retry", "--entry", "../bad.json"], 2, "../bad.json"),
-            (["--mode", "refused-retry", "--entry", "missing.json"], 1, "missing.json"),
-        ):
-            with mock.patch.object(
-                amt_cli.amt_set_aside, "retry", return_value=rc
-            ) as r:
-                self.assertEqual(menubar.main(argv, host=self.kit.host), rc)
-                self.assertEqual(r.call_args.kwargs["entry"], expected)
 
         # config-get & config-set
         rc_get = menubar.main(

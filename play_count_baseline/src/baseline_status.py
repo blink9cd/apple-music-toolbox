@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import re
-import stat
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -27,6 +26,7 @@ from typing import Final
 # Importing baseline_schedule first populates sys.path with atomic_write & status_report.
 import baseline_schedule  # noqa: I001 - populates sys.path before shared-library imports
 import atomic_write  # noqa: E402, I001 - on sys.path once baseline_schedule is imported
+import baseline_pending  # noqa: E402, I001 - on sys.path once baseline_schedule is imported
 import status_report  # noqa: E402, I001 - on sys.path once baseline_schedule is imported
 from status_report import CANNOT_JUDGE, NEEDS_ATTENTION  # noqa: E402, I001
 
@@ -142,16 +142,16 @@ def _check_snapshot(
 ) -> tuple[tuple[Problem, ...], str]:
     """Inspect ``state_dir/state.json`` for `last_success_at` freshness."""
     state_path = state_dir / "state.json"
-    if not state_path.exists() and not state_path.is_symlink():
-        return (
-            (_problem(NEEDS_ATTENTION, SNAPSHOT, "no baseline submitted yet"),),
-            "",
-        )
     try:
         raw = atomic_write.read_bytes_nofollow(
             state_path, max_bytes=_MAX_STATE_BYTES
         ).data
         parsed = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return (
+            (_problem(NEEDS_ATTENTION, SNAPSHOT, "no baseline submitted yet"),),
+            "",
+        )
     except (OSError, ValueError, RecursionError):
         return (
             (
@@ -178,9 +178,9 @@ def _check_snapshot(
             ),
             "",
         )
-    age_seconds = max(0.0, now - float(last_success))
-    age_days = int(age_seconds // _SECONDS_PER_DAY)
     try:
+        age_seconds = max(0.0, now - float(last_success))
+        age_days = int(age_seconds // _SECONDS_PER_DAY)
         taken = datetime.fromtimestamp(last_success, tz=UTC).date().isoformat()
     except (OverflowError, OSError, ValueError):
         return (
@@ -200,28 +200,21 @@ def _check_snapshot(
 
 def _check_pending(state_dir: Path) -> tuple[tuple[Problem, ...], frozenset[str]]:
     """Inspect ``state_dir/pending/`` for spooled snapshots awaiting store drain."""
-    pending_dir = state_dir / "pending"
     try:
-        mode = pending_dir.lstat().st_mode
-    except FileNotFoundError:
-        return (), frozenset()
-    except OSError:
+        session = baseline_pending.open_pending_session(state_dir)
+    except baseline_pending.PendingDirError as error:
         return (
-            (_problem(CANNOT_JUDGE, PENDING, "cannot inspect pending directory"),),
+            (_problem(CANNOT_JUDGE, PENDING, str(error)),),
             frozenset({PENDING}),
         )
-    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
-        return (
-            (_problem(CANNOT_JUDGE, PENDING, "pending path is not a directory"),),
-            frozenset({PENDING}),
-        )
-    try:
-        count = sum(1 for _ in pending_dir.glob("*.json"))
-    except OSError:
-        return (
-            (_problem(CANNOT_JUDGE, PENDING, "cannot scan pending directory"),),
-            frozenset({PENDING}),
-        )
+    with session:
+        try:
+            count = len(session.list_json_names())
+        except OSError:
+            return (
+                (_problem(CANNOT_JUDGE, PENDING, "cannot scan pending directory"),),
+                frozenset({PENDING}),
+            )
     if count > 0:
         text = f"{count} pending baseline snapshot(s) waiting for store"
         return (

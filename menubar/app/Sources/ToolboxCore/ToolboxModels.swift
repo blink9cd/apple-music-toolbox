@@ -3,7 +3,6 @@ import Foundation
 /// Interactive tabs hosted inside the Apple Music Toolbox window.
 public enum ToolboxTab: String, CaseIterable, Identifiable, Sendable {
   case overview
-  case scrobbler
   case config
   case workflows
   case doctor
@@ -15,7 +14,6 @@ public enum ToolboxTab: String, CaseIterable, Identifiable, Sendable {
   public var title: String {
     switch self {
     case .overview: "Overview"
-    case .scrobbler: "Scrobbler"
     case .config: "Config"
     case .workflows: "Workflows"
     case .doctor: "Doctor"
@@ -26,7 +24,6 @@ public enum ToolboxTab: String, CaseIterable, Identifiable, Sendable {
   public var symbol: String {
     switch self {
     case .overview: "square.grid.2x2"
-    case .scrobbler: "waveform.path.ecg"
     case .config: "slider.horizontal.3"
     case .workflows: "play.rectangle"
     case .doctor: "stethoscope"
@@ -34,95 +31,11 @@ public enum ToolboxTab: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-/// One refused scrobbler record returned by `menubar.py --mode refused-list`.
-public struct RefusedEntry: Decodable, Equatable, Identifiable, Sendable {
-  public let filename: String
-  public let sizeBytes: Int
-  public let listenedAt: Int?
-  public let artistName: String
-  public let trackName: String
-  public let releaseName: String
-  public let findings: [String]
-
-  public var id: String { filename }
-
-  /// Concise display title combining artist and track, falling back to `filename`.
-  public var displayTitle: String {
-    let parts = [artistName, trackName].filter { !$0.isEmpty }
-    return parts.isEmpty ? filename : parts.joined(separator: " - ")
-  }
-
-  public init(
-    filename: String,
-    sizeBytes: Int,
-    listenedAt: Int?,
-    artistName: String,
-    trackName: String,
-    releaseName: String,
-    findings: [String]
-  ) {
-    self.filename = filename
-    self.sizeBytes = sizeBytes
-    self.listenedAt = listenedAt
-    self.artistName = artistName
-    self.trackName = trackName
-    self.releaseName = releaseName
-    self.findings = findings
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case filename, findings
-    case sizeBytes = "size_bytes"
-    case listenedAt = "listened_at"
-    case artistName = "artist_name"
-    case trackName = "track_name"
-    case releaseName = "release_name"
-  }
-}
-
-/// Response from `menubar.py --mode refused-list`.
-public struct RefusedListResponse: Decodable, Equatable, Sendable {
-  public let refusedDir: String
-  public let entries: [RefusedEntry]
-  /// How many plays are set aside, or nil from a tool that cannot set any aside.
-  public let setAsideCount: Int?
-  /// The folder those plays are in, or nil from a tool that names none.
-  public let setAsideDir: String?
-  /// Detailed metadata for each play currently set aside, if provided by the backend.
-  public let setAsideEntries: [RefusedEntry]?
-
-  private enum CodingKeys: String, CodingKey {
-    case entries
-    case setAsideCount = "set_aside_count"
-    case setAsideDir = "set_aside_dir"
-    case setAsideEntries = "set_aside_entries"
-    case refusedDir = "refused_dir"
-  }
-}
-
-/// One failed entry from `menubar.py --mode refused-retry`.
-public struct RefusedRetryFailure: Decodable, Equatable, Sendable {
-  public let filename: String
-  public let error: String
-
-  public init(filename: String, error: String) {
-    self.filename = filename
-    self.error = error
-  }
-}
-
-/// Response from `menubar.py --mode refused-retry`.
-public struct RefusedRetryResponse: Decodable, Equatable, Sendable {
-  public let retried: [String]
-  public let failed: [RefusedRetryFailure]
-}
-
 /// Editable configuration targets supported by `menubar.py --mode config-get|config-set`.
 public enum ConfigTarget: String, CaseIterable, Identifiable, Sendable {
   case backupCheck = "backup_check"
   case curationExport = "curation_export"
   case playCountBaseline = "play_count_baseline"
-  case scrobbler
 
   public var id: String { rawValue }
 }

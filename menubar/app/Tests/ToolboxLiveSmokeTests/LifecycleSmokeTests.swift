@@ -37,24 +37,19 @@ import ToolboxCore
   #expect(harness.runner.commands.last == ToolboxCommands.repairSettings(settings))
   harness.runner.answer(
     ScriptedRunner.success(#"{"ok":true,"summary":"Repaired settings.json"}"#))
-  #expect(state.panel.lifecycleMessage == "Repaired settings.json")
+  #expect(
+    state.panel.lifecycleMessage
+      == "Repaired settings.json. Quit and relaunch Apple Music Toolbox.app to apply the repaired settings."
+  )
   harness.runner.answer(ScriptedRunner.success(#"{"ok":true,"checks":[]}"#))
 
   state.openSystemSettings(.fullDiskAccess)
   #expect(harness.recorder.openedURLs == [SystemSettingsPane.fullDiskAccess.url])
 
-  state.openRefusedFolder()
-  #expect(harness.recorder.openedPaths.isEmpty)
-  state.panel.refusedDir = "/var/tmp/refused"
-  state.openRefusedFolder()
-  #expect(harness.recorder.openedPaths == ["/var/tmp/refused"])
-
   state.dismissOpenStatusFailure()
   state.dismissRefreshFailure()
   state.dismissSlowRefreshNote()
   state.clearDoctorError()
-  state.clearRefusedMessage()
-  state.clearRefusedError()
   state.clearConfigMessage()
   state.clearConfigError()
   state.clearWorkflowError(.tagRefresh)
@@ -75,7 +70,10 @@ import ToolboxCore
   #expect(broken.runner.commands == [ToolboxCommands.repairSettings(fallback)])
   broken.runner.answer(
     ScriptedRunner.success(#"{"ok":true,"summary":"Repaired settings.json atomically"}"#))
-  #expect(broken.state.panel.lifecycleMessage == "Repaired settings.json atomically")
+  #expect(
+    broken.state.panel.lifecycleMessage
+      == "Repaired settings.json atomically. Quit and relaunch Apple Music Toolbox.app to apply the repaired settings."
+  )
 
   let unrecoverable = makeState(
     scratch,
@@ -139,4 +137,29 @@ import ToolboxCore
   healthy.state.repairSettings()
   #expect(healthyCalls.count == 0)
   #expect(healthy.runner.commands == [ToolboxCommands.repairSettings(fallback)])
+}
+
+@MainActor
+@Test func repairSettingsFormatsPunctuatedAndEmptySummaries() throws {
+  let scratch = try Scratch()
+  let settings = scratch.settings()
+  let harness = makeState(scratch, settings: .success(settings))
+  let state = harness.state
+
+  state.repairSettings()
+  harness.runner.answer(
+    ScriptedRunner.success(#"{"ok":true,"summary":"Repaired settings.json."}"#))
+  #expect(
+    state.panel.lifecycleMessage
+      == "Repaired settings.json. Quit and relaunch Apple Music Toolbox.app to apply the repaired settings."
+  )
+  harness.runner.answer(ScriptedRunner.success(#"{"ok":true,"checks":[]}"#))
+
+  state.repairSettings()
+  harness.runner.answer(ScriptedRunner.success(#"{"ok":true,"summary":"   "}"#))
+  #expect(
+    state.panel.lifecycleMessage
+      == "Quit and relaunch Apple Music Toolbox.app to apply the repaired settings."
+  )
+  harness.runner.answer(ScriptedRunner.success(#"{"ok":true,"checks":[]}"#))
 }

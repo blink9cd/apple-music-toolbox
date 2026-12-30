@@ -106,8 +106,8 @@ owns it; theirs point here.
   the file with a linefeed.
 - A list file that cannot be read at all ends the run with exit `2` before Music is asked
   anything.
-- A path holding a linefeed cannot be written in this format, so a writer reports such a
-  track instead of writing it.
+- A path holding a linefeed or carriage return cannot be written in this format, so a writer
+  reports such a track instead of writing it.
 
 Each skipped input is one stderr line, naming where it came from:
 
@@ -130,22 +130,24 @@ writes every MP3 belonging to a `stopped` album (both `not refreshed` and `may b
 refreshed`) in report order, so a run interrupted by a timeout or Ctrl-C can be resumed
 directly with `--tracks-from <file>`. A dry run writes both lists too; a run with nothing
 missing or remaining writes an empty file; a run stopped by a timeout or Ctrl-C writes what
-it found or left before the stop. A path holding a linefeed cannot be written in the format,
-so it is reported on stderr instead.
+it found or left before the stop. A path holding a linefeed or carriage return cannot be
+written in the format, so it is reported on stderr instead.
 
 **Nothing is ever added to Music.app.** A file Music lacks may be half of a copy that never
 finished, and importing it would turn a visible mistake into a broken album in the library;
 the list leaves that to a person. `library_audit` (`../library_audit/library_audit.md`)
 looks for the same class of mistake across a whole library folder.
 
-**The list is the library's own data**, so it never belongs in a repository. The option is
-refused, exit `2` before Music is asked anything, when `FILE`'s folder does not exist or lies
-inside a git working tree (a `.git` entry in that folder or any folder above it, symbolic
-links resolved), and with `--whole-library`, which reports no file as not in Music. The file
-is written to a temporary file beside it and renamed over it (`src/report_file.py`), so a
-reader never sees half a list; one that cannot be written is reported, and the run exits `1`.
-The refusal is asked again just before the write, since the folder may have changed during
-the run; refused then, the list is not written, and that is reported as a failed write.
+**The list is the library's own data**, so it never belongs in a repository. Both
+`--missing-list` and `--remaining-list` are refused, exit `2` before Music is asked
+anything, when `FILE`'s folder does not exist or lies inside a git working tree (a `.git`
+entry in that folder or any folder above it, symbolic links resolved), when both flags
+resolve to the same file, or with `--whole-library`. The file is written to a temporary
+file beside it and renamed over it (`src/report_file.py`), so a reader never sees half a
+list; one that cannot be written is reported, and the run exits `1`. The refusal is asked
+again just before the write, since the folder may have changed during the run; refused
+then, the list is not written, and that is reported as a failed write. `--tracks-from`
+likewise refuses a symbolic link (or non-regular file) when reading a list file.
 
 ## The names asked for
 
@@ -181,8 +183,9 @@ location is` one file gave no answer in 120 s.
 the run.** Killing `osascript` does not stop Music: after a killed call (or right after a
 bulk tag rewrite on iCloud Drive) Music can stay busy for tens of seconds, so firing the
 next call immediately would queue behind it. On a timeout, the tool instead polls a
-lightweight `get player state` probe across escalating waits (`5, 10, 20, 30, 45 s`, about
-110 s total); as soon as Music answers promptly, it retries that call once and continues.
+lightweight `get player state` probe across escalating waits (`5, 10, 20, 30, 45 s`:
+110 s of sleep plus up to five 5 s probes with a 10 s client cap each, about 160 s worst
+case); as soon as Music answers promptly, it retries that call once and continues.
 If Music stays unresponsive past the wait window (for example, a locked session or a modal
 dialog) or the retry itself times out, the run stops cleanly. The report names what was not
 refreshed: the track range from the batch that timed out to the last track for
@@ -242,8 +245,8 @@ split a row or drive the terminal.
 | Code | Meaning |
 | --- | --- |
 | `0` | Everything asked for was refreshed, or reported `not in Music`. |
-| `1` | A call failed, a track was stale, the run stopped at a timeout before the end, a named input could not be used (not a file, not an MP3, an album holding no MP3, an unreadable folder, a bad list line), or the missing list could not be written. A folder reached twice through a link is reported and does not count. |
-| `2` | Could not start: not macOS, Music.app not running or the probe unanswered, bad options, nothing to refresh, an unreadable list file, or a `--missing-list` inside a git working tree or in a folder that does not exist. |
+| `1` | A call failed, a track was stale, the run stopped at a timeout before the end, a named input could not be used (not a file, not an MP3, an album holding no MP3, an unreadable folder, a bad list line), or `--missing-list` or `--remaining-list` could not be written. A folder reached twice through a link is reported and does not count. |
+| `2` | Could not start: not macOS, Music.app not running or the probe unanswered, bad options, nothing to refresh, an unreadable or symlinked `--tracks-from` list file, or a `--missing-list` or `--remaining-list` inside a git working tree, in a folder that does not exist, or pointing to the same path. |
 | `130` | Ctrl-C: the report covers the calls that finished before it, wherever in the run it is pressed. It prints no report only when pressed before the run's first call after the probe: while collecting, during the probe, or while reading album tags. |
 
 ## Tests
@@ -257,8 +260,8 @@ and tag_refresh itself does not use: `report_file`'s report delivery (the format
 values, the report's refusals and its write), the HTML table cells in `report_html`, and
 library_audit's track listing in `music_calls_list`, each pinned by its own suite here.
 `script_text` holds the text escape every listing script opens with and the one decoder
-for it, shared with library_audit and play_count_baseline; the scrobbler's Swift copy and
-recently_added's copy are held equal to it. `tests/test_script_text_osascript.py` runs each
+for it, shared with library_audit and play_count_baseline; `recently_added`'s copy is held
+equal to it. `tests/test_script_text_osascript.py` runs each
 shipped copy of the escape through the real `/usr/bin/osascript`, by absolute path, cut out
 of its script with no `tell` block, so it reaches no application; it skips off macOS.
 

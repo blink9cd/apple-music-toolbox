@@ -28,8 +28,7 @@ import script_text  # noqa: E402 - import follows the sys.path bootstrap above
 # one Apple event a property for the whole range inside the shared in-script bound,
 # `location` per file track in a `try` that re-raises -1712 when the range holds another
 # class, every list's length checked against the persistent IDs', and the rows built
-# after the `tell` from locals alone. `dateParts` and `milliseconds` are the scrobbler's
-# own (scrobbler/app/Sources/ScrobblerCore/MusicScripts.swift), so a played date leaves
+# after the `tell` from locals alone. `dateParts` and `milliseconds` emit a played date
 # as local parts and a duration as whole milliseconds. The row's fields are
 # `list_play_counts`'s; the album artist is raw, with no fall-back to the artist.
 # The script opens with `script_text.ESCAPE_HANDLER`, the handler every listing script

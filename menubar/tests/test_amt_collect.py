@@ -58,7 +58,6 @@ class CollectStateTest(unittest.TestCase):
 
     def _install_all_plists(self) -> None:
         for key in (
-            "scrobbler_label",
             "curation_label",
             "backup_label",
             "baseline_label",
@@ -66,32 +65,6 @@ class CollectStateTest(unittest.TestCase):
             self.kit.put_plist(self.kit.layout.extras[key])
 
     def _write_healthy_job_files(self) -> None:
-        _write_json(
-            self.kit.home.joinpath(*amt_collect.SCROBBLER_STATUS_REL),
-            {
-                "format": 1,
-                "started_at": 1797170000,
-                "heartbeat_at": 1797177585,
-                "music_running": True,
-                "playing": True,
-                "queue_backlog": 0,
-                "oldest_queued_at": None,
-                "refused_count": 0,
-                "unrecordable_count": 0,
-                "last_queued_at": 1797177500,
-                "last_sent_at": 1797177510,
-                "last_send_error": None,
-                "automation_denied": False,
-                "automation_asked_at": None,
-                "now_playing": {
-                    "track_metadata": {
-                        "artist_name": "Example Artist",
-                        "track_name": "Example Song",
-                        "release_name": "Example Album",
-                    }
-                },
-            },
-        )
         curation_dir = self.kit.home / "Backups" / "curation"
         _write_json(
             self.kit.home.joinpath(*amt_collect.CURATION_CONFIG_REL),
@@ -167,16 +140,6 @@ class CollectStateTest(unittest.TestCase):
             script = Path(argv[1]).name
             if script == "runner.py":
                 return mkfx.done(argv, 0, out="HEALTHY\n")
-            if script == "scrobbler.py":
-                payload = {
-                    "format": 1,
-                    "exit_code": 0,
-                    "verdict": "healthy",
-                    "summary": "healthy",
-                    "rows": [["agent", "loaded"]],
-                    "reasons": [],
-                }
-                return mkfx.done(argv, 0, out=json.dumps(payload) + "\n")
             if script == "curation_export.py":
                 return mkfx.done(argv, 0, out="ok: latest snapshot 2026-12-13\n")
             if script == "play_count_baseline.py":
@@ -196,21 +159,18 @@ class CollectStateTest(unittest.TestCase):
         assert isinstance(jobs, list)
         self.assertEqual(
             [j["id"] for j in jobs],
-            ["scrobbler", "curation_export", "backup_check", "play_count_baseline"],
+            ["curation_export", "backup_check", "play_count_baseline"],
         )
         for job in jobs:
             self.assertEqual(job["verdict"], "healthy")
-        self.assertEqual(
-            jobs[0]["details"]["now_playing"]["track_name"], "Example Song"
-        )
-        self.assertEqual(jobs[1]["schedule"], {"hour": 7, "minute": 0})
-        self.assertEqual(len(jobs[1]["details"]["recent_snapshots"]), 2)
-        self.assertEqual(jobs[2]["last_activity_at"], "2026-12-13T07:30:10Z")
-        self.assertEqual(jobs[3]["schedule"], {"hour": 7, "minute": 15})
-        self.assertEqual(jobs[3]["last_activity_at"], "2026-12-13T07:15:10Z")
-        self.assertEqual(jobs[3]["details"]["max_age_days"], 7)
-        self.assertEqual(jobs[3]["details"]["pending_count"], 1)
-        self.assertEqual(timeouts, [120.0] * 5)
+        self.assertEqual(jobs[0]["schedule"], {"hour": 7, "minute": 0})
+        self.assertEqual(len(jobs[0]["details"]["recent_snapshots"]), 2)
+        self.assertEqual(jobs[1]["last_activity_at"], "2026-12-13T07:30:10Z")
+        self.assertEqual(jobs[2]["schedule"], {"hour": 7, "minute": 15})
+        self.assertEqual(jobs[2]["last_activity_at"], "2026-12-13T07:15:10Z")
+        self.assertEqual(jobs[2]["details"]["max_age_days"], 7)
+        self.assertEqual(jobs[2]["details"]["pending_count"], 1)
+        self.assertEqual(timeouts, [120.0] * 4)
 
     def test_partial_install_marks_absent_jobs_not_installed(self) -> None:
         called: list[str] = []
@@ -270,8 +230,6 @@ class CollectStateTest(unittest.TestCase):
                         }
                     ),
                 )
-            if script == "scrobbler.py":
-                return mkfx.done(argv, 0, out="{not valid json")
             if script == "curation_export.py":
                 raise subprocess.TimeoutExpired(argv, 120.0)
             return mkfx.done(argv, 1, out="1 offloaded file found\n")
@@ -287,12 +245,10 @@ class CollectStateTest(unittest.TestCase):
         self.assertEqual(len(runner["problems"]), 2)
         jobs = state["jobs"]
         assert isinstance(jobs, list)
-        self.assertEqual(jobs[0]["verdict"], "error")
-        self.assertIn("malformed JSON", jobs[0]["summary"])
-        self.assertTrue(jobs[1]["slow"])
-        self.assertIsNone(jobs[1]["answered_at"])
-        self.assertFalse(jobs[0]["slow"])
-        self.assertEqual(jobs[2]["verdict"], "attention")
+        self.assertTrue(jobs[0]["slow"])
+        self.assertIsNone(jobs[0]["answered_at"])
+        self.assertFalse(jobs[1]["slow"])
+        self.assertEqual(jobs[1]["verdict"], "attention")
 
     def test_runner_oserror_and_exit_2(self) -> None:
         self._install_runner_bundle()
@@ -317,75 +273,6 @@ class CollectStateTest(unittest.TestCase):
             self.assertEqual(runner["installed"], expected_installed)
             self.assertIn(word, runner["summary"])
 
-    def test_scrobbler_attention_cannot_judge_oserror_and_not_installed(self) -> None:
-        self.kit.put_plist(self.kit.layout.extras["scrobbler_label"])
-        cases: tuple[tuple[object, str], ...] = (
-            (
-                mkfx.done(
-                    ["scrob"],
-                    1,
-                    out=json.dumps(
-                        {
-                            "format": 1,
-                            "summary": "automation denied",
-                            "reasons": [
-                                {"kind": "needs attention", "text": "automation denied"}
-                            ],
-                        }
-                    ),
-                ),
-                "attention",
-            ),
-            (
-                mkfx.done(
-                    ["scrob"],
-                    2,
-                    out=json.dumps(
-                        {
-                            "format": 1,
-                            "summary": "not installed",
-                            "reasons": [
-                                {"kind": "cannot judge", "text": "not installed"}
-                            ],
-                        }
-                    ),
-                ),
-                "not_installed",
-            ),
-            (
-                mkfx.done(
-                    ["scrob"],
-                    2,
-                    out=json.dumps(
-                        {
-                            "format": 1,
-                            "summary": "codesign unavailable",
-                            "reasons": [
-                                {"kind": "cannot judge", "text": "codesign unavailable"}
-                            ],
-                        }
-                    ),
-                ),
-                "error",
-            ),
-            (OSError("no such file"), "error"),
-        )
-        for outcome, expected_verdict in cases:
-
-            def handle(
-                argv: Sequence[str], cwd: Path, timeout: float, resp: object = outcome
-            ) -> subprocess.CompletedProcess[str]:
-                del argv, cwd, timeout
-                if isinstance(resp, BaseException):
-                    raise resp
-                assert isinstance(resp, subprocess.CompletedProcess)
-                return resp
-
-            self._set_runner(handle)
-            jobs = self._collect()["jobs"]
-            assert isinstance(jobs, list)
-            self.assertEqual(jobs[0]["verdict"], expected_verdict)
-
     def test_curation_and_backup_oserror_exit_2_and_malformed_files(self) -> None:
         self.kit.put_plist(self.kit.layout.extras["curation_label"])
         self.kit.put_plist(self.kit.layout.extras["backup_label"])
@@ -407,15 +294,11 @@ class CollectStateTest(unittest.TestCase):
         self._set_runner(handle)
         jobs = self._collect()["jobs"]
         assert isinstance(jobs, list)
+        self.assertEqual(jobs[0]["verdict"], "error")
         self.assertEqual(jobs[1]["verdict"], "error")
-        self.assertEqual(jobs[2]["verdict"], "error")
 
     def test_edge_cases_in_snapshot_scan_and_partial_configs(self) -> None:
         self._install_all_plists()
-        _write_json(
-            self.kit.home.joinpath(*amt_collect.SCROBBLER_STATUS_REL),
-            {"heartbeat_at": True, "now_playing": None},
-        )
         curation_cfg = self.kit.home.joinpath(*amt_collect.CURATION_CONFIG_REL)
         empty_dir = self.kit.home / "empty-curation"
         _write_json(
@@ -426,29 +309,22 @@ class CollectStateTest(unittest.TestCase):
             self.kit.home.joinpath(*amt_collect.BACKUP_STATUS_REL),
             {"checked_at": "", "line": "", "exit_code": True},
         )
-        self._set_runner(
-            lambda argv, cwd, timeout: (
-                mkfx.done(argv, 0, out=json.dumps({"format": 1, "summary": ""}))
-                if Path(argv[1]).name == "scrobbler.py"
-                else mkfx.done(argv, 0, out="\n")
-            )
-        )
+        self._set_runner(lambda argv, cwd, timeout: mkfx.done(argv, 0, out="\n"))
         jobs = self._collect()["jobs"]
         assert isinstance(jobs, list)
-        self.assertIsNone(jobs[0]["details"]["now_playing"])
-        self.assertIsNone(jobs[1]["schedule"])
+        self.assertIsNone(jobs[0]["schedule"])
 
         empty_dir.mkdir(parents=True)
         jobs2 = self._collect()["jobs"]
         assert isinstance(jobs2, list)
-        self.assertEqual(jobs2[1]["details"]["recent_snapshots"], [])
+        self.assertEqual(jobs2[0]["details"]["recent_snapshots"], [])
 
         (empty_dir / "music-curation-2026-12-13.json").write_text(
             "bad", encoding="utf-8", newline="\n"
         )
         jobs3 = self._collect()["jobs"]
         assert isinstance(jobs3, list)
-        self.assertEqual(jobs3[1]["last_activity_at"], "2026-12-13T00:00:00Z")
+        self.assertEqual(jobs3[0]["last_activity_at"], "2026-12-13T00:00:00Z")
 
         _write_json(empty_dir / "music-curation-2026-12-13.json", {"schema_version": 1})
         self._collect()

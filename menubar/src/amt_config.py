@@ -1,9 +1,9 @@
-"""Guided read, validation, and atomic write for scheduled job and scrobbler configs.
+"""Guided read, validation, and atomic write for scheduled job configs.
 
 Uses the same schema, validation bounds, 0700 directory mode, and 0600 atomic write
-guarantees as `backup_schedule.py`, `curation_schedule.py`, `baseline_schedule.py`, and
-`ScrobblerConfig.swift`. Reuses `report_file.working_tree_of` and directory checks on
-save so invalid paths cannot be stored and fail later.
+guarantees as `backup_schedule.py`, `curation_schedule.py`, and `baseline_schedule.py`.
+Reuses `report_file.working_tree_of` and directory checks on save so invalid paths cannot
+be stored and fail later.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `atomic_write` on
 `sys.path`.
@@ -20,8 +20,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
-import app_bundle
-import app_install
+import amt_lock
 import atomic_write
 
 #: Sibling `tag_refresh/src/` holding `report_file.working_tree_of`.
@@ -36,21 +35,14 @@ TARGETS: Final = (
     "backup_check",
     "curation_export",
     "play_count_baseline",
-    "scrobbler",
 )
 #: Maximum accepted byte size when reading a config file without following symlinks.
 CONFIG_MAX_BYTES: Final = 64 * 1024
 #: Private file and directory modes for saved configs.
 CONFIG_FILE_MODE: Final = 0o600
 CONFIG_DIR_MODE: Final = 0o700
-#: Valid port bounds matching `ScrobblerConfig.allowedPorts`.
-MIN_PORT: Final = 1024
-MAX_PORT: Final = 65535
-#: Allowed keys in `scrobbler.json`.
-_SCROBBLER_KEYS: Final = frozenset({"store_port", "relay_port"})
-#: Home-relative path parts to toolbox and scrobbler config folders.
+#: Home-relative path parts to the toolbox config folder.
 _AMT_SUPPORT: Final = ("Library", "Application Support", "apple_music_toolbox")
-_SCROBBLER_CONFIG_REL: Final = (".config", "listensmith", "scrobbler.json")
 
 #: Default `backup_check` configuration matching `backup_schedule.py`.
 DEFAULT_BACKUP_CONFIG: Final[dict[str, object]] = {
@@ -74,11 +66,6 @@ DEFAULT_BASELINE_CONFIG: Final[dict[str, object]] = {
     "hour": 7,
     "minute": 15,
 }
-#: Default `scrobbler` configuration matching `ScrobblerConfig.swift`.
-DEFAULT_SCROBBLER_CONFIG: Final[dict[str, object]] = {
-    "store_port": 47831,
-    "relay_port": 47832,
-}
 
 
 class ConfigError(Exception):
@@ -89,8 +76,6 @@ def config_path(home: Path, target: str) -> Path:
     """Return the config JSON path under `home` for `target`."""
     if target not in TARGETS:
         raise ConfigError(f"unsupported config target: {target}")
-    if target == "scrobbler":
-        return home.joinpath(*_SCROBBLER_CONFIG_REL)
     return home.joinpath(*_AMT_SUPPORT, target, "config.json")
 
 
@@ -118,16 +103,55 @@ def _validate_abs_path(raw: object, *, name: str, forbid_leading_dash: bool) -> 
     return raw
 
 
+def is_link_like_path(path: Path) -> bool:
+    """Return True if *path* exists and is a symlink or Windows reparse point."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    )
+
+
+def is_real_file(path: Path) -> bool:
+    """Return True if *path* is a regular file and not a symlink or reparse point."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    ):
+        return False
+    return stat.S_ISREG(info.st_mode)
+
+
+def is_real_dir(path: Path) -> bool:
+    """Return True if *path* is a directory and not a symlink or reparse point."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    ):
+        return False
+    return stat.S_ISDIR(info.st_mode)
+
+
 def _require_real_directory(raw: str, *, name: str, forbid_git_tree: bool) -> None:
     """Refuse missing, non-directory, symlinked, or (when requested) git-tree paths."""
     candidate = Path(raw)
     try:
-        mode = candidate.lstat().st_mode
+        info = candidate.lstat()
     except OSError as error:
         raise ConfigError(f"{name} does not exist: {raw}") from error
-    if stat.S_ISLNK(mode):
+    if atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    ):
         raise ConfigError(f"{name} must not be a symbolic link: {raw}")
-    if not stat.S_ISDIR(mode):
+    if not stat.S_ISDIR(info.st_mode):
         raise ConfigError(f"{name} is not a directory: {raw}")
     if forbid_git_tree:
         # Pass a child path because `working_tree_of` inspects the target's parent dir.
@@ -194,39 +218,15 @@ def _validate_baseline_payload(payload: Mapping[str, object]) -> dict[str, objec
     }
 
 
-def _validate_scrobbler_payload(payload: Mapping[str, object]) -> dict[str, object]:
-    """Validate and normalize `scrobbler.json` loopback port settings."""
-    unknown = sorted(set(payload) - _SCROBBLER_KEYS)
-    if unknown:
-        raise ConfigError(f"unsupported scrobbler config key: {unknown[0]}")
-    store_port = _require_int(
-        payload.get("store_port", DEFAULT_SCROBBLER_CONFIG["store_port"]),
-        name="store_port",
-        minimum=MIN_PORT,
-        maximum=MAX_PORT,
-    )
-    relay_port = _require_int(
-        payload.get("relay_port", DEFAULT_SCROBBLER_CONFIG["relay_port"]),
-        name="relay_port",
-        minimum=MIN_PORT,
-        maximum=MAX_PORT,
-    )
-    if store_port == relay_port:
-        raise ConfigError("store_port and relay_port must be different ports")
-    return {"store_port": store_port, "relay_port": relay_port}
-
-
 _DEFAULTS: Final[dict[str, dict[str, object]]] = {
     "backup_check": DEFAULT_BACKUP_CONFIG,
     "curation_export": DEFAULT_CURATION_CONFIG,
     "play_count_baseline": DEFAULT_BASELINE_CONFIG,
-    "scrobbler": DEFAULT_SCROBBLER_CONFIG,
 }
 _VALIDATORS: Final[dict[str, Callable[[Mapping[str, object]], dict[str, object]]]] = {
     "backup_check": _validate_backup_payload,
     "curation_export": _validate_curation_payload,
     "play_count_baseline": _validate_baseline_payload,
-    "scrobbler": _validate_scrobbler_payload,
 }
 
 
@@ -248,7 +248,7 @@ def ensure_private_dir(folder: Path) -> None:
             candidate = candidate.parent
         target.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
         return
-    app_install.make_private(target)  # pragma: only-on posix
+    os.close(amt_lock._open_private_dir(target))  # pragma: only-on posix
 
 
 # Keep private alias for callers/tests referencing `_ensure_private_dir`.
@@ -273,16 +273,16 @@ def _check_target_directories(target: str, validated: Mapping[str, object]) -> N
 def get_config(home: Path, target: str) -> dict[str, object]:
     """Read and validate `target`'s config JSON, or return defaults when absent."""
     path = config_path(home, target)
-    if not path.exists() and not path.is_symlink():
+    try:
+        raw = atomic_write.read_bytes_nofollow(path, max_bytes=CONFIG_MAX_BYTES).data
+        parsed = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
         return {
             "target": target,
             "exists": False,
             "path": str(path),
             "config": dict(_DEFAULTS[target]),
         }
-    try:
-        raw = atomic_write.read_bytes_nofollow(path, max_bytes=CONFIG_MAX_BYTES).data
-        parsed = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as error:
         raise ConfigError(f"cannot read {target} config: {error}") from error
     if not isinstance(parsed, dict):
@@ -300,10 +300,13 @@ def set_config(
     _check_target_directories(target, validated)
     try:
         ensure_private_dir(path.parent)
-    except (OSError, app_bundle.Refused) as error:
+    except OSError as error:
         raise ConfigError(
             f"cannot prepare {target} config directory: {error}"
         ) from error
     text = json.dumps(validated, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    atomic_write.replace_text(path, text, mode=CONFIG_FILE_MODE)
+    try:
+        atomic_write.replace_text(path, text, mode=CONFIG_FILE_MODE)
+    except OSError as error:
+        raise ConfigError(f"cannot write {target} config: {error}") from error
     return {"target": target, "saved": True, "path": str(path), "config": validated}

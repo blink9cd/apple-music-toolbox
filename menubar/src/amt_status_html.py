@@ -1,8 +1,8 @@
-"""Read-only, script-free five-tab HTML status window for Apple Music Toolbox.
+"""Read-only, script-free four-tab HTML status window for Apple Music Toolbox.
 
 Built exclusively on `status_page_kit`: strict `default-src 'none'` CSP with a SHA-256
-style hash, CSS-only radio tabs (`overview`, `scrobbler`, `curation`, `backup`,
-`baseline`), light and dark theme tokens, and `esc` on every untrusted state value.
+style hash, CSS-only radio tabs (`overview`, `curation`, `backup`, `baseline`), light
+and dark theme tokens, and `esc` on every untrusted state value.
 
 Entry point assumptions: imported after `amt_libs.install` has placed `status_page_kit`
 on `sys.path`.
@@ -28,7 +28,7 @@ from amt_page_words import (
 )
 
 _PAGE_TITLE: Final = "Apple Music Toolbox"
-_TAB_KEYS: Final = ("overview", "scrobbler", "curation", "backup", "baseline")
+_TAB_KEYS: Final = ("overview", "curation", "backup", "baseline")
 
 #: Solid toolbox + arched handle + cut-out beamed eighth note in `currentColor`.
 _TOOLBOX_MARK: Final = (
@@ -76,9 +76,7 @@ _STYLE: Final = (
 
 
 def _schedule_text(job: Mapping[str, object]) -> str:
-    """Format a job's schedule as `Daily at HH:MM`, `Keep-alive daemon`, or dash."""
-    if job.get("kind") == "daemon":
-        return "Keep-alive daemon"
+    """Format a job's schedule as `Daily at HH:MM` or dash."""
     sched = as_dict(job.get("schedule"))
     hour = sched.get("hour")
     minute = sched.get("minute")
@@ -112,7 +110,7 @@ def _overview_panel(
     runner: dict[str, object],
     generated_at: str,
 ) -> str:
-    """Render the Overview tab panel with aggregate badge, 4 job cards, and Runner card."""
+    """Render the Overview tab panel with aggregate badge, 3 job cards, and Runner card."""
     agg_label, agg_cls = aggregate_status(jobs)
     banner = kit.el(
         "div",
@@ -172,87 +170,11 @@ def _overview_panel(
     return f'<section class="panel" id="p-overview">{kit.el("h2", "Overview")}{banner}{grid}</section>'
 
 
-def _format_now_playing(raw: object) -> str:
-    """Format scrobbler `now_playing` dict into a readable string or dash."""
-    np = as_dict(raw)
-    artist = as_str(np.get("artist_name"))
-    track = as_str(np.get("track_name"))
-    album = as_str(np.get("release_name"))
-    parts = [p for p in (artist, track) if p]
-    if not parts:
-        return kit.DASH
-    text = " - ".join(parts)
-    return f"{text} ({album})" if album else text
-
-
-def _format_bool(value: object) -> str:
-    """Format a boolean as `Yes`/`No` or dash when absent."""
-    if value is True:
-        return "Yes"
-    if value is False:
-        return "No"
-    return kit.DASH
-
-
 def _format_int(value: object) -> str:
     """Format an integer as a decimal string or dash when absent."""
     if isinstance(value, int) and not isinstance(value, bool):
         return str(value)
     return kit.DASH
-
-
-def _automation_text(details: Mapping[str, object]) -> str:
-    """Summarize scrobbler Automation permission state."""
-    denied = details.get("automation_denied")
-    if denied is True:
-        return "Denied"
-    asked = as_str(details.get("automation_asked_at"))
-    if asked:
-        return f"Waiting since {asked}"
-    if denied is False:
-        return "Granted"
-    return kit.DASH
-
-
-def _scrobbler_panel(job: Mapping[str, object]) -> str:
-    """Render the Scrobbler tab panel."""
-    heading = kit.el("h2", "Scrobbler")
-    if job.get("installed") is not True:
-        return f'<section class="panel" id="p-scrobbler">{heading}{kit.empty("Scrobbler is not installed.")}</section>'
-    details = as_dict(job.get("details"))
-    pairs = [
-        ("Summary", summary_text(job)),
-        ("Now playing", _format_now_playing(details.get("now_playing"))),
-        ("Music running", _format_bool(details.get("music_running"))),
-        ("Playing", _format_bool(details.get("playing"))),
-        ("Heartbeat at", as_str(details.get("heartbeat_at"), kit.DASH)),
-        ("Started at", as_str(details.get("started_at"), kit.DASH)),
-        ("Queue backlog", _format_int(details.get("queue_backlog"))),
-        ("Oldest queued", as_str(details.get("oldest_queued_at"), kit.DASH)),
-        ("Refused count", _format_int(details.get("refused_count"))),
-        ("Last queued", as_str(details.get("last_queued_at"), kit.DASH)),
-        ("Last sent", as_str(details.get("last_sent_at"), kit.DASH)),
-        ("Last send error", as_str(details.get("last_send_error"), "None")),
-        ("Automation", _automation_text(details)),
-        ("Log path", as_str(job.get("log_path"), kit.DASH)),
-    ]
-    body = _kv_table(pairs)
-    raw_rows = details.get("rows")
-    cli_rows = (
-        [
-            kit.el("tr", kit.cell(str(item[0])) + kit.cell(str(item[1]), "mono"))
-            for item in raw_rows
-            if isinstance(item, list) and len(item) >= 2
-        ]
-        if isinstance(raw_rows, list)
-        else []
-    )
-    if cli_rows:
-        body += kit.el("h3", "CLI Status Rows") + kit.table(
-            ("Item", "State"), cli_rows, frozenset()
-        )
-    body += reasons_section(job)
-    return f'<section class="panel" id="p-scrobbler">{heading}{body}</section>'
 
 
 def _curation_panel(job: Mapping[str, object]) -> str:
@@ -346,7 +268,7 @@ def _tab_badge(job: Mapping[str, object]) -> tuple[str, kit.BadgeTone]:
 
 # fuzz-target
 def render_html(state: Mapping[str, object]) -> str:
-    """Render the complete read-only five-tab `status.html` page from `state`."""
+    """Render the complete read-only four-tab `status.html` page from `state`."""
     generated_at = as_str(state.get("generated_at"), kit.TIME_UNKNOWN)
     runner = as_dict(state.get("runner"))
     raw_jobs = state.get("jobs")
@@ -355,8 +277,16 @@ def render_html(state: Mapping[str, object]) -> str:
         if isinstance(raw_jobs, list)
         else []
     )
-    by_id = {as_str(job.get("id")): job for job in jobs}
-    scrobbler = by_id.get("scrobbler", {})
+    by_id: dict[str, dict[str, object]] = {}
+    unique_jobs: list[dict[str, object]] = []
+    for job in jobs:
+        job_id = as_str(job.get("id"))
+        if job_id and job_id in by_id:
+            continue
+        if job_id:
+            by_id[job_id] = job
+        unique_jobs.append(job)
+    jobs = unique_jobs
     curation = by_id.get("curation_export", {})
     backup = by_id.get("backup_check", {})
     baseline = by_id.get("play_count_baseline", {})
@@ -396,7 +326,6 @@ def render_html(state: Mapping[str, object]) -> str:
         if is_problem(job)
     ]
     overview_tone = kit.count_tone(all_problem_classes)
-    s_cnt, s_tone = _tab_badge(scrobbler)
     c_cnt, c_tone = _tab_badge(curation)
     b_cnt, b_tone = _tab_badge(backup)
     p_cnt, p_tone = _tab_badge(baseline)
@@ -405,7 +334,6 @@ def render_html(state: Mapping[str, object]) -> str:
         kit.tab_label(
             "overview", "Overview", str(len(all_problem_classes)), tone=overview_tone
         )
-        + kit.tab_label("scrobbler", "Scrobbler", s_cnt, tone=s_tone)
         + kit.tab_label("curation", "Curation Export", c_cnt, tone=c_tone)
         + kit.tab_label("backup", "Backup Check", b_cnt, tone=b_tone)
         + kit.tab_label("baseline", "Play Count Baseline", p_cnt, tone=p_tone),
@@ -421,7 +349,6 @@ def render_html(state: Mapping[str, object]) -> str:
     )
     panels = (
         _overview_panel(jobs, runner, generated_at)
-        + _scrobbler_panel(scrobbler)
         + _curation_panel(curation)
         + _backup_panel(backup)
         + _baseline_panel(baseline)
@@ -429,7 +356,6 @@ def render_html(state: Mapping[str, object]) -> str:
     shell = kit.el(
         "div",
         kit.tab_input("overview", checked=True)
-        + kit.tab_input("scrobbler")
         + kit.tab_input("curation")
         + kit.tab_input("backup")
         + kit.tab_input("baseline")

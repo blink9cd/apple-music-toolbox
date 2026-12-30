@@ -1,4 +1,4 @@
-"""Tests for `amt_snapshots` and `amt_scrobbler_entry.unix_to_iso` edge cases."""
+"""Tests for `amt_snapshots` and `amt_answers.unix_to_iso` edge cases."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import _amt_fixtures as fx  # noqa: F401 - puts src/ and shared libraries on sys.path
-import amt_scrobbler_entry
+import amt_answers
 import amt_snapshots
 
 _NOW = datetime(2026, 12, 13, 16, 0, 0, tzinfo=timezone.utc)
@@ -121,9 +121,19 @@ class SnapshotsTest(unittest.TestCase):
             self.assertEqual(last4, "2026-12-13T07:15:10Z")
 
     def test_unix_to_iso_returns_none_for_non_finite_and_out_of_range(self) -> None:
-        for bad in (float("nan"), float("inf"), float("-inf"), 1e20, -1e20, 10**400):
+        for bad in (
+            None,
+            True,
+            "123",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            1e20,
+            -1e20,
+            10**400,
+        ):
             with self.subTest(bad=bad):
-                self.assertIsNone(amt_scrobbler_entry.unix_to_iso(bad))
+                self.assertIsNone(amt_answers.unix_to_iso(bad))
 
 
 if __name__ == "__main__":

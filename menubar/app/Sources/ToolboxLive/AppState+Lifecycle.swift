@@ -15,8 +15,9 @@ extension AppState {
 
   /// Open the folder containing `settings.json` for manual inspection or recovery.
   func openSettingsFolder() {
-    let folder = (stateFilePath as NSString).deletingLastPathComponent
-    seams.openPath(folder)
+    let settingsURL = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(ToolboxSettings.settingsRelativePath)
+    seams.openPath(settingsURL.deletingLastPathComponent().path)
   }
 
   /// Execute an allowlisted install, reinstall, uninstall, or retire-legacy action.
@@ -61,7 +62,16 @@ extension AppState {
         let decoded = try? ToolboxDecoders.decodeRepairResult(output)
       {
         if decoded.succeeded {
-          panel.lifecycleMessage = decoded.summary
+          let summary = decoded.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+          let relaunch =
+            "Quit and relaunch Apple Music Toolbox.app to apply the repaired settings."
+          if summary.isEmpty {
+            panel.lifecycleMessage = relaunch
+          } else {
+            let punctuated =
+              summary.last.map { ".!?".contains($0) } == true ? summary : "\(summary)."
+            panel.lifecycleMessage = "\(punctuated) \(relaunch)"
+          }
         } else {
           panel.lifecycleError = decoded.summary
         }
@@ -117,10 +127,8 @@ extension AppState {
   func clearLifecycleMessage() { panel.lifecycleMessage = nil }
   func clearLifecycleError() { panel.lifecycleError = nil }
 
-  /// Clear doctor, refused, config, and workflow banners.
+  /// Clear doctor, config, and workflow banners.
   func clearDoctorError() { panel.doctorError = nil }
-  func clearRefusedMessage() { panel.refusedMessage = nil }
-  func clearRefusedError() { panel.refusedError = nil }
   func clearConfigMessage() { panel.configMessage = nil }
   func clearConfigError() { panel.configError = nil }
   func clearWorkflowError(_ kind: WorkflowKind) { panel.workflowErrors[kind] = nil }

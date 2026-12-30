@@ -52,9 +52,12 @@ public struct StateWatch: Equatable, Sendable {
     let isNew = state.generatedAt != seen
     seen = state.generatedAt
     var standings: [String: Standing<JobSnapshot>] = [:]
+    var activeIDs: Set<String> = []
     for job in state.jobs {
+      activeIDs.insert(job.id)
       standings[job.id] = jobs[job.id, default: ProbeWatch()].take(job, isNew: isNew, at: now)
     }
+    jobs = jobs.filter { activeIDs.contains($0.key) }
     return StateStanding(
       load: load,
       file: isNew ? file.answered(state.generatedAt, at: now) : file.slow(at: now),

@@ -1,8 +1,8 @@
-"""A baseline document checked against the scrobbler's copy of the listensmith contract.
+"""A baseline document checked against the local copy of the listensmith contract.
 
-The schemas are the copy under ``scrobbler/contract/schemas/``, found from this file,
-so no listensmith checkout is needed. They are loaded into an offline registry with no
-retriever: a ``$ref`` outside the copy fails instead of reaching the network.
+The schemas are the copy under ``play_count_baseline/contract/schemas/``, found from this
+file, so no listensmith checkout is needed. They are loaded into an offline registry with
+no retriever: a ``$ref`` outside the copy fails instead of reaching the network.
 ``jsonschema`` comes from the toolbox's optional ``contract`` extra and is imported only
 when a document is checked, or when `require_contract` asks up front, so its absence is
 `ContractMissing`, naming the extra, rather than an import error at start-up.
@@ -18,8 +18,8 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Protocol
 
-#: The contract copy's schemas: two folders up is the toolbox's project root.
-SCHEMA_DIR = Path(__file__).resolve().parents[2] / "scrobbler" / "contract" / "schemas"
+#: The contract copy's schemas: one folder up is the play_count_baseline folder.
+SCHEMA_DIR = Path(__file__).resolve().parents[1] / "contract" / "schemas"
 #: The ``$id`` of the schema a baseline document is checked against.
 _BASELINE_ID = "https://listensmith.invalid/contract/1/baseline.schema.json"
 

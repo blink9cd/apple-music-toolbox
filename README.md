@@ -5,24 +5,23 @@ dictionary: what was added most recently, how many of an album's tracks are favo
 making Music.app reread the tags another tool changed, and finding where a library folder and
 Music.app disagree. One more, `phone_audit`, reads a Finder-synced iPhone over USB instead,
 with Homebrew's libimobiledevice, to find tracks the phone lists with no file behind them.
-Those are Python, with no server and no build step: each is run by hand. Three more are
+Those are Python, with no server and no build step: each is run by hand. Two more are
 signed Swift apps, each with a Python command line that builds, signs, and installs it:
-`scrobbler`, a background app that records what Music.app plays for a listensmith store on
-the same Mac, `runner`, a small app that launchd starts in front of a Python tool you
-schedule, so that macOS lists the tool's permission to control Music under one stable
-name instead of under the Python interpreter's, and `menubar`, a menu-bar tray app with a
-five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and
-`Doctor`) and a script-free five-tab HTML status report (`status.html`) covering
-`scrobbler`, `curation_export`, `backup_check`, `play_count_baseline`, and `runner`.
+`runner`, a small app that launchd starts in front of a Python tool you schedule, so that
+macOS lists the tool's permission to control Music under one stable name instead of under
+the Python interpreter's, and `menubar`, a menu-bar tray app with a four-tab native
+SwiftUI window (`Overview`, `Config`, `Workflows`, and `Doctor`) and a script-free
+four-tab HTML status report (`status.html`) covering `curation_export`, `backup_check`,
+`play_count_baseline`, and `runner`.
 
-![Apple Music Toolbox five-tab macOS window showing the Overview tab](docs/toolbox-window.webp)
+![Apple Music Toolbox four-tab macOS window showing the Overview tab](docs/toolbox-window.webp)
 
-The scrobbler and `play_count_baseline` pair with listensmith, a listen store that is not
-yet published. The record contract they write ships here, as the copy under
-`scrobbler/contract/` with its schemas, so any store that implements that contract works
-with them. Some companion docs (`album_stats` and `recently_added`) also mention
-`media_feeds`, an external companion project outside this export that imports them. The
-other tools need no store or companion project.
+`play_count_baseline` pairs with listensmith, a listen store that is not yet published.
+The record contract it writes ships here, as the copy under
+`play_count_baseline/contract/` with its schemas, so any store that implements that
+contract works with it. Some companion docs (`album_stats` and `recently_added`) also
+mention `media_feeds`, an external companion project outside this export that imports
+them. The other tools need no store or companion project.
 
 ## What this is
 
@@ -34,13 +33,12 @@ One folder per tool or shared library, each carrying its own code, companion doc
 | `album_stats/` | `album_stats.py` reports one album's track count, favorited-track count, and year tag, asked of Music.app. A CLI. |
 | `tag_refresh/` | `tag_refresh.py` makes Music.app reread the tags of MP3s whose tags changed on disk: every file track of the library in batches (`--whole-library`), or only the MP3s named by `--track`, `--album`, or a list file (`--tracks-from`), such as one written by a tagger or lyrics tool. Every call to Music.app is bounded, it never launches Music.app itself (a call made after Music quits mid-run relaunches it), and `--dry-run` refreshes nothing. macOS only. A CLI; see `tag_refresh/tag_refresh.md`. |
 | `library_audit/` | `library_audit.py` compares a library folder's audio files with Music.app's file tracks, read-only: files with no track, tracks whose file is gone, track-number gaps, and album folders whose files and tracks differ in count. It reads Music.app through `tag_refresh/src/`'s calls and never writes to it. macOS only. A CLI; see `library_audit/library_audit.md`. |
-| `play_count_baseline/` | `play_count_baseline.py` writes Music.app's lifetime play count for every track as one listensmith baseline JSON file, checked against the contract copy under `scrobbler/contract/` before it is written and again after, read-only. It reads Music.app through `tag_refresh/src/`'s calls, never launches it, and never writes to it. macOS only. A CLI; see `play_count_baseline/play_count_baseline.md`. |
+| `play_count_baseline/` | `play_count_baseline.py` writes Music.app's lifetime play count for every track as one listensmith baseline JSON file, checked against the contract copy under `play_count_baseline/contract/` before it is written and again after, read-only. It reads Music.app through `tag_refresh/src/`'s calls, never launches it, and never writes to it. macOS only. A CLI; see `play_count_baseline/play_count_baseline.md`. |
 | `curation_export/` | `curation_export.py` writes Music.app's user track curation (star ratings, favorites, dislikes, and album-level curation) and non-special user playlists (standard, folder, and smart playlists) into a self-contained dated JSON snapshot, with optional daily LaunchAgent scheduling through `runner` and a single-line status check, read-only. It reads Music.app through `tag_refresh/src/`'s calls, never launches it, and never writes to it. macOS only. A CLI; see `curation_export/curation_export.md`. |
 | `backup_check/` | `backup_check.py` checks watched music folders for iCloud Drive offloaded files (`SF_DATALESS` and `.<name>.icloud` placeholders), Time Machine exclusions, configured Time Machine destinations, and optional Time Machine backup recency, with optional daily LaunchAgent scheduling through `runner` and a single-line status check, read-only. It never launches Music.app and never opens watched files. macOS only. A CLI; see `backup_check/backup_check.md`. |
-| `scrobbler/` | listensmith's Music.app adapter: a SwiftPM package under `scrobbler/app/` that watches what Music.app plays, queues each play as a listensmith record, and sends the queue to the listensmith store and relay on `127.0.0.1`, plus `scrobbler.py`, which builds, signs, installs, uninstalls, and reports on it through a LaunchAgent. It never controls playback, never launches Music.app, and sends nothing beyond the loopback address. `scrobbler/contract/` is a checked copy of the listensmith contract it writes to. macOS 14 or newer. See `scrobbler/scrobbler.md`. |
-| `signed_app/` | The library of the generic steps behind the three signed apps: the release `swift build`, the `.app` bundle and its Info.plist, the signing identity read from a setting outside the checkout, codesign's sign and strict verify, private folders, and the bundle swap. The scrobbler, the runner, and the menu-bar tray build, sign, and install through it. No CLI, never run directly; see `signed_app/signed_app.md`. |
+| `signed_app/` | The library of the generic steps behind the two signed apps: the release `swift build`, the `.app` bundle and its Info.plist, the signing identity read from a setting outside the checkout, codesign's sign and strict verify, private folders, and the bundle swap. The runner and the menu-bar tray build, sign, and install through it. No CLI, never run directly; see `signed_app/signed_app.md`. |
 | `runner/` | Apple Music Toolbox Runner: a SwiftPM package under `runner/app/` that builds a small signed app, plus `runner.py`, which builds, signs, installs, uninstalls, and reports on it. A LaunchAgent names the app in front of a Python script; the app checks its own signature, starts only the interpreter and the scripts in the allowlist sealed into its bundle, and exits with the script's status, so macOS charges the script's Music.app automation to the app. `runner/allowlist.json` ships naming only the app's own permission check: add your scheduled scripts to it before installing. macOS 14 or newer, and a git clone of this repository. See `runner/runner.md`. |
-| `menubar/` | Apple Music Toolbox menu-bar tray: a SwiftPM package under `menubar/app/` that builds `Apple Music Toolbox.app`, plus `menubar.py`, which builds, signs, installs, uninstalls, refreshes `state.json` and five-tab `status.html`, switches jobs, kickstarts scheduled jobs, manages configs, runs workflows and doctor checks, manages component lifecycles, and reports status. Monitors `scrobbler`, `curation_export`, `backup_check`, `play_count_baseline`, and `runner` from one menu-bar icon, a five-tab native SwiftUI window (`Overview`, `Scrobbler`, `Config`, `Workflows`, and `Doctor`), and a script-free five-tab HTML report. macOS 14 or newer. See `menubar/menubar.md`. |
+| `menubar/` | Apple Music Toolbox menu-bar tray: a SwiftPM package under `menubar/app/` that builds `Apple Music Toolbox.app`, plus `menubar.py`, which builds, signs, installs, uninstalls, refreshes `state.json` and four-tab `status.html`, switches jobs, kickstarts scheduled jobs, manages configs, runs workflows and doctor checks, manages component lifecycles, and reports status. Monitors `curation_export`, `backup_check`, `play_count_baseline`, and `runner` from one menu-bar icon, a four-tab native SwiftUI window (`Overview`, `Config`, `Workflows`, and `Doctor`), and a script-free four-tab HTML report. macOS 14 or newer. See `menubar/menubar.md`. |
 | `phone_audit/` | `phone_audit.py` finds the tracks a Finder-synced iPhone lists with no file behind them, and the ones whose file is not the size the phone's database expects, read-only. It reads the phone over USB through Homebrew's `afcclient`, allowlisted to reads, copies the music database twice, compares the copies, and never uses Music.app. Proven on macOS. A CLI; see `phone_audit/phone_audit.md`. |
 
 Each folder's `<name>.md` records why it works the way it does: the option reference, the exit
@@ -53,13 +51,14 @@ Small libraries sit beside them, vendored whole with their own tests and docs:
 `--help`), `html_page` (the HTML pages' shared frame, and the escape every report shows a
 name through), `bounded_run` (a captured subprocess timeout that still holds when the child spawns
 children of its own), and `live_pid_guard` (the cleanup `bounded_run`'s live tests owe). The
-scrobbler brings its own: `launchd_agent` (its LaunchAgent, installed and read back), with
-`atomic_write`, `bounded_run`, and `os_schedule_gen`, which that library imports; `swift_gate`, the Swift
-gate whose signing reader and redaction the scrobbler's build reuses, with `pyproject_config`,
-`venv_prune`, and `nested_checkout` (another checkout's top, told by its `.git` entry),
-which it imports; `inkscape_locate` (finding the Inkscape command for rendering the
-signed apps' icons); `menubar_kit` (the shared Python and Swift menu-bar tray kit) and
-`status_page_kit` (the script-free tabbed HTML status page renderer); and `tool_subdirs`,
+signed apps and scheduled jobs bring their own: `launchd_agent` (LaunchAgents, installed
+and read back), with `atomic_write`, `bounded_run`, and `os_schedule_gen`, which that
+library imports; `swift_gate`, the Swift gate whose signing reader and redaction the app
+builds reuse, with `pyproject_config`, `venv_prune`, and `nested_checkout` (another
+checkout's top, told by its `.git` entry), which it imports; `inkscape_locate` (finding
+the Inkscape command for rendering the signed apps' icons); `menubar_kit` (the shared
+Python and Swift menu-bar tray kit) and `status_page_kit` (the script-free tabbed HTML
+status page renderer); `status_report` (the shared status JSON helpers); and `tool_subdirs`,
 the folder conventions some of those suites import.
 
 A module reaches its siblings at one fixed place on `sys.path`: directly under the project
@@ -104,28 +103,19 @@ Python 3.12 or newer for every tool (see Install below). Beyond it, each needs:
   `--max-backup-age-days` is greater than `0` (for `tmutil latestbackup`); pass
   `--max-backup-age-days 0` to skip that check. Standard library only; no third-party
   packages needed.
-- **`scrobbler`**: macOS 14 or newer, Music.app, and the Swift toolchain (Xcode or the
-  Command Line Tools, Swift 6 or newer). A pre-rendered `AppIcon.icns` ships beside the
-  SVG drawings, so Inkscape is only needed if you regenerate the icon from edited SVGs.
-  Installing it also needs a code-signing identity,
-  named in a signing setting outside this checkout, and a listensmith store and relay
-  running on this Mac to receive what it sends; the build and its tests need neither.
-  `scrobbler/scrobbler.md` has the signing setting and every step, and *Getting a signing
-  identity* below explains how to find or make an identity.
 - **`runner`**: macOS 14 or newer and the Swift toolchain (Xcode or the Command Line
   Tools, Swift 6 or newer). A pre-rendered `AppIcon.icns` ships beside the SVG drawings,
   so Inkscape is only needed if you regenerate the icon from edited SVGs. `build` and
-  `install` must run from a git
-  clone of this repository, not a copy of its files: the allowlist's paths are relative
-  to the root git reports. Installing also needs a code-signing identity, named in the
-  same signing setting the scrobbler uses (*Getting a signing identity* below), with
-  Music.app open and someone at the Mac to answer the permission prompt macOS shows.
-  `runner/runner.md` has every step, and what the allowlist does and does not cover.
+  `install` must run from a git clone of this repository, not a copy of its files: the
+  allowlist's paths are relative to the root git reports. Installing also needs a
+  code-signing identity, named in `~/.config/swift_gate/signing.toml` (*Getting a signing
+  identity* below), with Music.app open and someone at the Mac to answer the permission
+  prompt macOS shows. `runner/runner.md` has every step, and what the allowlist does and
+  does not cover.
 - **`menubar`**: macOS 14 or newer and the Swift toolchain (Xcode or the Command Line Tools,
   Swift 6 or newer). It reuses `runner`'s pre-rendered `AppIcon.icns`, so Inkscape is only
   needed if you regenerate the icon from edited SVGs. Installing also needs a code-signing
-  identity, named
-  in the same signing setting `scrobbler` and `runner` use (*Getting a signing identity*
+  identity, named in the same signing setting `runner` uses (*Getting a signing identity*
   below), and must run from the repository's main checkout (never a linked git worktree).
   `menubar/menubar.md` has every mode and option.
 - **`phone_audit`**: Homebrew's libimobiledevice (`brew install libimobiledevice`), whose
@@ -135,7 +125,7 @@ Python 3.12 or newer for every tool (see Install below). Beyond it, each needs:
 
 ## Getting a signing identity
 
-`scrobbler`, `runner`, and `menubar` sign the app they build with a code-signing identity named in a
+`runner` and `menubar` sign the app they build with a code-signing identity named in a
 signing setting, `~/.config/swift_gate/signing.toml`, kept outside every checkout:
 
 ```toml
@@ -195,9 +185,9 @@ pip install '.[test]'
 ```
 
 The `contract` extra holds `jsonschema` and the packages it needs, which validate against
-the scrobbler's contract copy: the scrobbler's tests check that copy and the records its Swift
-tests build with them, and `play_count_baseline` imports them at runtime, to check every
-baseline it writes. `pip install '.[contract]'` installs just that set.
+the contract copy under `play_count_baseline/contract/`: `play_count_baseline` imports
+them at runtime, to check every baseline it writes. `pip install '.[contract]'` installs
+just that set.
 
 Each package is pinned to an exact version under `[project.optional-dependencies]` in
 `pyproject.toml`. The `test` extra repeats the `refresh_tags` pin, because the `tag_refresh` and
@@ -211,7 +201,6 @@ is run directly, as below, and puts its own sibling folders on the import path.
 Run from this repository's root:
 
 ```bash
-python scrobbler/scrobbler.py status
 python runner/runner.py status
 python menubar/menubar.py --mode status
 python album_stats/album_stats.py --artist "<artist>" --album "<album>"
@@ -250,11 +239,10 @@ The loop runs one test file per folder, and that file runs every suite below it:
 runner's, for one, includes the suite of its permission check one folder further down
 (`runner/grant_probe/`, which fakes `osascript`).
 
-The scrobbler's, runner's, and menu-bar tray's Swift packages have tests of their own,
+The runner's and menu-bar tray's Swift packages have tests of their own,
 which the loop does not run:
 
 ```bash
-swift test --package-path scrobbler/app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/apple_music_toolbox.XXXXXX")"
 swift test --package-path runner/app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/apple_music_toolbox.XXXXXX")"
 swift test --package-path menubar/app --scratch-path "$(mktemp -d "${TMPDIR:-/tmp}/apple_music_toolbox.XXXXXX")"
 ```
@@ -262,11 +250,7 @@ swift test --package-path menubar/app --scratch-path "$(mktemp -d "${TMPDIR:-/tm
 The outside `--scratch-path` keeps SwiftPM's `.build` out of the clone.
 
 The runner's tests cover its core with a fake in place of the process it would start, and
-start no process unless `RUNNER_LIVE` is set. The scrobbler's cover its core with fakes for Music.app, the scheduler, and
-the transport, and reach no real host. The golden records the scrobbler's tests compare
-byte for byte are committed under
-`scrobbler/contract_built/` and `scrobbler/status_built/`, and the loop's scrobbler suites
-check the same files from the Python side, so the two halves can run in either order.
+start no process unless `RUNNER_LIVE` is set.
 
 The loop does reach `album_stats/tests/test_live_literal.py`, which compiles and runs real
 AppleScript through `/usr/bin/osascript` (it skips itself off macOS). It sends nothing to
@@ -340,14 +324,9 @@ BACKUP_CHECK_LIVE=1 python backup_check/test_backup_check.py
 
 These switches are opt-in too, and the offline switch above does not cover them:
 
-- `SCROBBLER_LIVE=1` turns on the scrobbler's live smoke test, which drives the real
-  Music.app through the app's live layer, reading only. `scrobbler/scrobbler.md`, *The live
-  smoke test*, has the command and the two runs it needs.
-- `SCROBBLER_REGOLD=1` is not a live test: it makes the Swift tests rewrite the golden files
-  they compare against, after a deliberate change to a record. Leave it unset otherwise.
-- `RUNNER_LIVE=1` turns on the runner's live Swift tests, which start `/usr/bin/true` and
-  `/bin/sh` as real child processes and send them signals. They never reach Music.app.
-  `runner/runner.md`, *Tests and the hand check*, has the command.
+- `RUNNER_LIVE=1` turns on the runner's live Swift tests, which start `/usr/bin/true`,
+  `/bin/sh`, and `/usr/bin/python3` as real child processes and send them signals. They
+  never reach Music.app. `runner/runner.md`, *Tests and the hand check*, has the command.
 - `LAUNCHD_AGENT_LIVE=1` turns on `launchd_agent`'s live test, which installs a throwaway
   agent in the real launchd, reads it loaded, and removes it. `launchd_agent/launchd_agent.md`
   has the command.

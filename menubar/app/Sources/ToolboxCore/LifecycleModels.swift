@@ -46,7 +46,6 @@ public enum SystemSettingsPane: String, Equatable, Sendable {
 /// Allowlisted toolbox components managed by `menubar.py --mode manage-component`.
 public enum LifecycleTarget: String, CaseIterable, Identifiable, Sendable {
   case runner
-  case scrobbler
   case curationExport = "curation_export"
   case backupCheck = "backup_check"
   case playCountBaseline = "play_count_baseline"
@@ -58,7 +57,6 @@ public enum LifecycleTarget: String, CaseIterable, Identifiable, Sendable {
   public var title: String {
     switch self {
     case .runner: "Runner"
-    case .scrobbler: "Scrobbler"
     case .curationExport: "Curation Export"
     case .backupCheck: "Backup Check"
     case .playCountBaseline: "Play Count Baseline"
@@ -113,45 +111,5 @@ public struct RepairActionResult: Decodable, Equatable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case summary, path, mode
     case succeeded = "ok"
-  }
-}
-
-/// Editable loopback port settings for `~/.config/listensmith/scrobbler.json`.
-public struct ScrobblerPortConfig: Codable, Equatable, Sendable {
-  public static let defaultStorePort = 47831
-  public static let defaultRelayPort = 47832
-  public static let allowedPorts = 1024...65535
-
-  public var storePort: Int
-  public var relayPort: Int
-
-  public init(storePort: Int = defaultStorePort, relayPort: Int = defaultRelayPort) {
-    self.storePort = storePort
-    self.relayPort = relayPort
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case storePort = "store_port"
-    case relayPort = "relay_port"
-  }
-
-  /// Validate port bounds and distinctness before saving.
-  public func validationErrors() -> [String] {
-    var errors: [String] = []
-    if !Self.allowedPorts.contains(storePort) {
-      errors.append("Store port must be between 1024 and 65535.")
-    }
-    if !Self.allowedPorts.contains(relayPort) {
-      errors.append("Relay port must be between 1024 and 65535.")
-    }
-    if storePort == relayPort {
-      errors.append("Store port and relay port must be different.")
-    }
-    return errors
-  }
-
-  /// Encode this config as compact UTF-8 JSON for `--config-json`.
-  public func encodedJSON() throws -> String {
-    try encodeCompactJSON(self)
   }
 }

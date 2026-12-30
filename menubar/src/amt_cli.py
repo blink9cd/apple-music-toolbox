@@ -26,8 +26,6 @@ import amt_config
 import amt_install
 import amt_layout
 import amt_lifecycle
-import amt_refused
-import amt_set_aside
 import amt_status
 import amt_switch
 import amt_workflows
@@ -50,9 +48,6 @@ _REFUSALS: Final = (
     amt_workflows.WorkflowError,
     amt_lifecycle.LifecycleError,
 )
-
-#: The modes that act on refused plays: one (`--entry`) or every one (`--all`).
-_REFUSED_ACTIONS: Final = ("refused-retry", "refused-set-aside", "refused-put-back")
 
 #: Lazy host builder, invoked only by modes that touch the machine.
 HostSource = Callable[[], app_host.Host]
@@ -124,19 +119,10 @@ def check_pairing(args: argparse.Namespace) -> None:
         )
     if args.mode != "refresh" and args.state_dir is not None:
         raise UsageError("--state-dir is for --mode refresh only")
-    entry = getattr(args, "entry", None)
-    retry_all = bool(getattr(args, "all", False))
     target = getattr(args, "target", None)
     config_json = getattr(args, "config_json", None)
     workflow = getattr(args, "workflow", None)
     workflow_args = getattr(args, "workflow_args", None)
-    if args.mode in _REFUSED_ACTIONS:
-        if (entry is None and not retry_all) or (entry is not None and retry_all):
-            raise UsageError(f"--mode {args.mode} needs either --entry or --all")
-    elif entry is not None or retry_all:
-        raise UsageError(
-            f"--entry and --all are for --mode {', '.join(_REFUSED_ACTIONS)} only"
-        )
     if args.mode in ("config-get", "config-set") and target is None:
         raise UsageError(f"--mode {args.mode} needs --target")
     if args.mode not in ("config-get", "config-set") and target is not None:
@@ -273,37 +259,18 @@ def _run_interactive_mode(
     python: str,
 ) -> int | None:
     """Handle GUI backend JSON modes, returning an exit code or None if not handled."""
-    if args.mode == "refused-list":
-        _print_json(host, amt_refused.list_refused(host.home))
-        return 0
-    if args.mode == "refused-retry":
-        return amt_set_aside.retry(
-            host,
-            python=python,
-            toolbox_root=host.script.resolve().parents[1],
-            entry=None if args.all else args.entry,
-        )
-    if args.mode in _REFUSED_ACTIONS:
-        return amt_set_aside.move(
-            host,
-            python=python,
-            toolbox_root=host.script.resolve().parents[1],
-            entry=None if args.all else args.entry,
-            back=args.mode == "refused-put-back",
-        )
     if args.mode == "config-get":
         _print_json(host, amt_config.get_config(host.home, args.target))
         return 0
     if args.mode == "config-set":
         payload = _parse_json_object(args.config_json, flag="--config-json")
         previous: dict[str, object] | None = None
-        if args.target != "scrobbler":
-            try:
-                old = amt_config.get_config(host.home, args.target)
-                if old["exists"] is True and isinstance(old["config"], dict):
-                    previous = old["config"]
-            except amt_config.ConfigError:
-                previous = None
+        try:
+            old = amt_config.get_config(host.home, args.target)
+            if old["exists"] is True and isinstance(old["config"], dict):
+                previous = old["config"]
+        except amt_config.ConfigError:
+            previous = None
         saved = amt_config.set_config(host.home, args.target, payload)
         cfg = saved["config"]
         assert isinstance(cfg, dict)

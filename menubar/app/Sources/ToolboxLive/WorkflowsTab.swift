@@ -9,30 +9,6 @@ import ToolboxCore
 struct WorkflowsTab: View {
   @ObservedObject var state: AppState
 
-  @State private var tagWholeLibrary = true
-  @State private var tagAlbums: [String] = []
-  @State private var tagNewAlbum = ""
-  @State private var tagTracks: [String] = []
-  @State private var tagNewTrack = ""
-  @State private var tagTracksFrom = ""
-  @State private var tagBatchSizeEnabled = false
-  @State private var tagBatchSize = 200
-  @State private var tagMissingList = ""
-  @State private var tagRemainingList = ""
-  @State private var tagDryRun = true
-
-  @State private var auditLibraryPath = ""
-  @State private var auditFormat = "text"
-  @State private var auditReportPath = ""
-  @State private var auditDecode = false
-
-  @State private var phoneFormat = "text"
-  @State private var phoneReportPath = ""
-  @State private var phoneUDID = ""
-
-  @State private var baselineOutputPath = ""
-  @State private var baselineAutoImport = false
-
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
@@ -51,83 +27,102 @@ struct WorkflowsTab: View {
   }
 
   private var tagRefreshCard: some View {
-    GroupBox("Tag Refresh (tag_refresh.py)") {
+    let drafts = state.panel.workflows
+    return GroupBox("Tag Refresh (tag_refresh.py)") {
       VStack(alignment: .leading, spacing: 8) {
-        Toggle("Whole library", isOn: $tagWholeLibrary)
-        if tagWholeLibrary {
+        Toggle("Whole library", isOn: $state.panel.workflows.tagWholeLibrary)
+        if drafts.tagWholeLibrary {
           HStack {
-            Toggle("Custom batch size (--batch-size)", isOn: $tagBatchSizeEnabled)
-            if tagBatchSizeEnabled {
-              TextField("", value: $tagBatchSize, format: .number.grouping(.never))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 80)
-              Stepper("", value: $tagBatchSize, in: 1...Int.max).labelsHidden()
+            Toggle(
+              "Custom batch size (--batch-size)",
+              isOn: $state.panel.workflows.tagBatchSizeEnabled)
+            if drafts.tagBatchSizeEnabled {
+              TextField(
+                "", value: $state.panel.workflows.tagBatchSize, format: .number.grouping(.never)
+              )
+              .textFieldStyle(.roundedBorder)
+              .frame(width: 80)
+              .accessibilityLabel("Tag refresh batch size")
+              Stepper("", value: $state.panel.workflows.tagBatchSize, in: 1...Int.max)
+                .labelsHidden()
+                .accessibilityLabel("Tag refresh batch size")
             }
           }
         } else {
           pathListEditor(
             title: "Album folders (--album):",
-            items: $tagAlbums,
-            draft: $tagNewAlbum,
+            items: $state.panel.workflows.tagAlbums,
+            draft: $state.panel.workflows.tagNewAlbum,
             placeholder: "Absolute album folder path",
             pickFolders: true)
           pathListEditor(
             title: "Track files (--track):",
-            items: $tagTracks,
-            draft: $tagNewTrack,
+            items: $state.panel.workflows.tagTracks,
+            draft: $state.panel.workflows.tagNewTrack,
             placeholder: "Absolute MP3 file path",
             pickFolders: false)
           HStack {
             Text("Tracks list file:")
-            TextField("Optional --tracks-from file", text: $tagTracksFrom)
+            TextField("Optional --tracks-from file", text: $state.panel.workflows.tagTracksFrom)
               .textFieldStyle(.roundedBorder)
             Button("Browse…") {
-              if let file = WorkflowFilePickers.pickFile() { tagTracksFrom = file }
+              if let file = WorkflowFilePickers.pickFile() {
+                state.panel.workflows.tagTracksFrom = file
+              }
             }
           }
           HStack {
             Text("Missing list:")
-            TextField("Optional --missing-list output (.txt)", text: $tagMissingList)
-              .textFieldStyle(.roundedBorder)
+            TextField(
+              "Optional --missing-list output (.txt)", text: $state.panel.workflows.tagMissingList
+            )
+            .textFieldStyle(.roundedBorder)
             Button("Save As…") {
               if let file = WorkflowFilePickers.pickSavePath(defaultName: "missing-tracks.txt") {
-                tagMissingList = file
+                state.panel.workflows.tagMissingList = file
               }
             }
           }
           HStack {
             Text("Remaining list:")
-            TextField("Optional --remaining-list output (.txt)", text: $tagRemainingList)
-              .textFieldStyle(.roundedBorder)
+            TextField(
+              "Optional --remaining-list output (.txt)",
+              text: $state.panel.workflows.tagRemainingList
+            )
+            .textFieldStyle(.roundedBorder)
             Button("Save As…") {
               if let file = WorkflowFilePickers.pickSavePath(defaultName: "remaining-tracks.txt") {
-                tagRemainingList = file
+                state.panel.workflows.tagRemainingList = file
               }
             }
           }
         }
-        Toggle("Dry run (preview without modifying Music.app)", isOn: $tagDryRun)
+        Toggle(
+          "Dry run (preview without modifying Music.app)",
+          isOn: $state.panel.workflows.tagDryRun)
         HStack {
           Spacer()
           Button(buttonTitle(.tagRefresh)) {
-            let batch = tagWholeLibrary && tagBatchSizeEnabled ? max(1, tagBatchSize) : nil
+            let batch =
+              drafts.tagWholeLibrary && drafts.tagBatchSizeEnabled
+              ? max(1, drafts.tagBatchSize) : nil
             if let json = try? WorkflowArgsBuilder.tagRefresh(
-              wholeLibrary: tagWholeLibrary,
-              albums: tagAlbums,
-              tracks: tagTracks,
-              tracksFrom: tagTracksFrom,
-              dryRun: tagDryRun,
+              wholeLibrary: drafts.tagWholeLibrary,
+              albums: drafts.tagAlbums,
+              tracks: drafts.tagTracks,
+              tracksFrom: drafts.tagTracksFrom,
+              dryRun: drafts.tagDryRun,
               batchSize: batch,
-              missingList: tagMissingList,
-              remainingList: tagRemainingList)
+              missingList: drafts.tagMissingList,
+              remainingList: drafts.tagRemainingList)
             {
               state.runWorkflow(.tagRefresh, argsJSON: json)
             }
           }
           .disabled(
             !state.canRunCommands || state.panel.runningWorkflow != nil
-              || (!tagWholeLibrary && tagAlbums.isEmpty && tagTracks.isEmpty
-                && tagTracksFrom.isEmpty)
+              || (!drafts.tagWholeLibrary && drafts.tagAlbums.isEmpty && drafts.tagTracks.isEmpty
+                && drafts.tagTracksFrom.isEmpty)
           )
         }
         WorkflowOutputView(state: state, kind: .tagRefresh)
@@ -154,6 +149,7 @@ struct WorkflowsTab: View {
           } label: {
             Image(systemName: "trash")
           }
+          .accessibilityLabel("Remove \(path)")
           .buttonStyle(.borderless)
         }
       }
@@ -177,37 +173,40 @@ struct WorkflowsTab: View {
   }
 
   private var libraryAuditCard: some View {
-    GroupBox("Library Audit (library_audit.py)") {
+    let drafts = state.panel.workflows
+    return GroupBox("Library Audit (library_audit.py)") {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text("Library folder:")
-          TextField("Absolute music library path", text: $auditLibraryPath)
+          TextField("Absolute music library path", text: $state.panel.workflows.auditLibraryPath)
             .textFieldStyle(.roundedBorder)
           Button("Browse…") {
-            if let dir = WorkflowFilePickers.pickDirectory() { auditLibraryPath = dir }
+            if let dir = WorkflowFilePickers.pickDirectory() {
+              state.panel.workflows.auditLibraryPath = dir
+            }
           }
         }
         HStack {
-          Picker("Format:", selection: $auditFormat) {
+          Picker("Format:", selection: $state.panel.workflows.auditFormat) {
             Text("Text").tag("text")
             Text("JSON").tag("json")
             Text("HTML").tag("html")
           }
           .pickerStyle(.segmented)
           .frame(maxWidth: 260)
-          Toggle("Full audio decode (--decode)", isOn: $auditDecode)
+          Toggle("Full audio decode (--decode)", isOn: $state.panel.workflows.auditDecode)
         }
         HStack {
           Text("Report file:")
           TextField(
-            auditFormat == "html" ? "Required for HTML" : "Optional report output path",
-            text: $auditReportPath
+            drafts.auditFormat == "html" ? "Required for HTML" : "Optional report output path",
+            text: $state.panel.workflows.auditReportPath
           )
           .textFieldStyle(.roundedBorder)
           Button("Save As…") {
-            let ext = WorkflowArgsBuilder.auditFileExtension(for: auditFormat)
+            let ext = WorkflowArgsBuilder.auditFileExtension(for: drafts.auditFormat)
             if let file = WorkflowFilePickers.pickSavePath(defaultName: "library-audit.\(ext)") {
-              auditReportPath = file
+              state.panel.workflows.auditReportPath = file
             }
           }
         }
@@ -215,18 +214,18 @@ struct WorkflowsTab: View {
           Spacer()
           Button(buttonTitle(.libraryAudit)) {
             if let json = try? WorkflowArgsBuilder.libraryAudit(
-              library: auditLibraryPath,
-              format: auditFormat,
-              report: auditReportPath,
-              decode: auditDecode)
+              library: drafts.auditLibraryPath,
+              format: drafts.auditFormat,
+              report: drafts.auditReportPath,
+              decode: drafts.auditDecode)
             {
               state.runWorkflow(.libraryAudit, argsJSON: json)
             }
           }
           .disabled(
             !state.canRunCommands || state.panel.runningWorkflow != nil
-              || auditLibraryPath.isEmpty
-              || (auditFormat == "html" && auditReportPath.isEmpty))
+              || drafts.auditLibraryPath.isEmpty
+              || (drafts.auditFormat == "html" && drafts.auditReportPath.isEmpty))
         }
         WorkflowOutputView(state: state, kind: .libraryAudit)
       }
@@ -237,30 +236,31 @@ struct WorkflowsTab: View {
 
 extension WorkflowsTab {
   var phoneAuditCard: some View {
-    GroupBox("Phone Audit (phone_audit.py)") {
+    let drafts = state.panel.workflows
+    return GroupBox("Phone Audit (phone_audit.py)") {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Picker("Format:", selection: $phoneFormat) {
+          Picker("Format:", selection: $state.panel.workflows.phoneFormat) {
             Text("Text").tag("text")
             Text("JSON").tag("json")
             Text("HTML").tag("html")
           }
           .pickerStyle(.segmented)
           .frame(maxWidth: 260)
-          TextField("Optional device UDID", text: $phoneUDID)
+          TextField("Optional device UDID", text: $state.panel.workflows.phoneUDID)
             .textFieldStyle(.roundedBorder)
         }
         HStack {
           Text("Report file:")
           TextField(
-            phoneFormat == "html" ? "Required for HTML" : "Optional report output path",
-            text: $phoneReportPath
+            drafts.phoneFormat == "html" ? "Required for HTML" : "Optional report output path",
+            text: $state.panel.workflows.phoneReportPath
           )
           .textFieldStyle(.roundedBorder)
           Button("Save As…") {
-            let ext = WorkflowArgsBuilder.auditFileExtension(for: phoneFormat)
+            let ext = WorkflowArgsBuilder.auditFileExtension(for: drafts.phoneFormat)
             if let file = WorkflowFilePickers.pickSavePath(defaultName: "phone-audit.\(ext)") {
-              phoneReportPath = file
+              state.panel.workflows.phoneReportPath = file
             }
           }
         }
@@ -268,14 +268,14 @@ extension WorkflowsTab {
           Spacer()
           Button(buttonTitle(.phoneAudit)) {
             if let json = try? WorkflowArgsBuilder.phoneAudit(
-              format: phoneFormat, report: phoneReportPath, udid: phoneUDID)
+              format: drafts.phoneFormat, report: drafts.phoneReportPath, udid: drafts.phoneUDID)
             {
               state.runWorkflow(.phoneAudit, argsJSON: json)
             }
           }
           .disabled(
             !state.canRunCommands || state.panel.runningWorkflow != nil
-              || (phoneFormat == "html" && phoneReportPath.isEmpty))
+              || (drafts.phoneFormat == "html" && drafts.phoneReportPath.isEmpty))
         }
         WorkflowOutputView(state: state, kind: .phoneAudit)
       }
@@ -284,23 +284,27 @@ extension WorkflowsTab {
   }
 
   private var baselineCard: some View {
-    GroupBox("Play Count Baseline (play_count_baseline.py)") {
+    let drafts = state.panel.workflows
+    return GroupBox("Play Count Baseline (play_count_baseline.py)") {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text("Output file:")
-          TextField("New baseline JSON file (outside git)", text: $baselineOutputPath)
-            .textFieldStyle(.roundedBorder)
+          TextField(
+            "New baseline JSON file (outside git)",
+            text: $state.panel.workflows.baselineOutputPath
+          )
+          .textFieldStyle(.roundedBorder)
           Button("Save As…") {
             if let file = WorkflowFilePickers.pickSavePath(
               defaultName: "play-count-baseline.json")
             {
-              baselineOutputPath = file
+              state.panel.workflows.baselineOutputPath = file
             }
           }
         }
         Toggle(
           "Auto-import into listensmith store after export",
-          isOn: $baselineAutoImport
+          isOn: $state.panel.workflows.baselineAutoImport
         )
         .disabled(!listensmithAvailable)
         if !listensmithAvailable {
@@ -314,15 +318,15 @@ extension WorkflowsTab {
           Spacer()
           Button(buttonTitle(.playCountBaseline)) {
             if let json = try? WorkflowArgsBuilder.playCountBaseline(
-              output: baselineOutputPath,
-              autoImport: baselineAutoImport && listensmithAvailable)
+              output: drafts.baselineOutputPath,
+              autoImport: drafts.baselineAutoImport && listensmithAvailable)
             {
               state.runWorkflow(.playCountBaseline, argsJSON: json)
             }
           }
           .disabled(
             !state.canRunCommands || state.panel.runningWorkflow != nil
-              || baselineOutputPath.isEmpty)
+              || drafts.baselineOutputPath.isEmpty)
         }
         WorkflowOutputView(state: state, kind: .playCountBaseline)
       }

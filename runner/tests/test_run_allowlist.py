@@ -222,7 +222,7 @@ class InfoValueTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
-    """`check` passes an exact match only, in the Swift runner's own words."""
+    """`check` passes an exact match only, omitting paths from refusals."""
 
     ALLOWED: run_allowlist.Allowlist = {
         "python": _PYTHON,
@@ -238,8 +238,9 @@ class CheckTest(unittest.TestCase):
                 self.ALLOWED, python="/usr/bin/python3", script="/opt/example/a.py"
             )
         self.assertEqual(
-            str(caught.exception), "not in the runner's allowlist: /usr/bin/python3"
+            str(caught.exception), "the interpreter is not in the runner's allowlist"
         )
+        self.assertNotIn("/usr/bin/python3", str(caught.exception))
 
     def test_another_script_is_refused(self) -> None:
         with self.assertRaises(app_bundle.Refused) as caught:
@@ -247,8 +248,9 @@ class CheckTest(unittest.TestCase):
                 self.ALLOWED, python=_PYTHON, script="/opt/example/c.py"
             )
         self.assertEqual(
-            str(caught.exception), "not in the runner's allowlist: /opt/example/c.py"
+            str(caught.exception), "the script is not in the runner's allowlist"
         )
+        self.assertNotIn("/opt/example/c.py", str(caught.exception))
 
     def test_no_path_is_normalized(self) -> None:
         with self.assertRaises(app_bundle.Refused):

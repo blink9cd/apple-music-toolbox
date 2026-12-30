@@ -11,20 +11,19 @@ import _amt_fixtures as fx
 import amt_switch
 import launchd_agent
 
-SCROBBLER = "local.listensmith.scrobbler"
 CURATION = "local.music-curation-export.daily"
 BACKUP = "local.music-backup-check.daily"
 BASELINE = "local.music-play-count-baseline.daily"
 
 
 class SwitchJobTest(unittest.TestCase):
-    """Verify `switch_job` strictly allowlists the four toolbox job labels."""
+    """Verify `switch_job` strictly allowlists the three toolbox job labels."""
 
     def setUp(self) -> None:
         self.kit = fx.make_kit(self)
 
-    def test_switches_all_four_allowlisted_jobs_off_and_on(self) -> None:
-        for label in (SCROBBLER, CURATION, BACKUP, BASELINE):
+    def test_switches_all_three_allowlisted_jobs_off_and_on(self) -> None:
+        for label in (CURATION, BACKUP, BASELINE):
             with self.subTest(label=label):
                 self.kit.put_plist(label)
                 self.assertEqual(
@@ -40,7 +39,7 @@ class SwitchJobTest(unittest.TestCase):
                     0,
                 )
         out = self.kit.out.getvalue()
-        for label in (SCROBBLER, CURATION, BACKUP, BASELINE):
+        for label in (CURATION, BACKUP, BASELINE):
             self.assertIn(f"{amt_switch.SWITCH_TOOL}: switched off {label}", out)
             self.assertIn(f"{amt_switch.SWITCH_TOOL}: switched on {label}", out)
 
@@ -111,9 +110,10 @@ class KickstartJobTest(unittest.TestCase):
             f"{amt_switch.SWITCH_TOOL}: kickstarted {BASELINE}\n",
         )
 
-    def test_refuses_scrobbler_label_without_touching_launchd(self) -> None:
-        self.kit.put_plist(SCROBBLER)
-        code = amt_switch.kickstart_job(self.kit.host, self.kit.layout, label=SCROBBLER)
+    def test_refuses_own_label_without_touching_launchd(self) -> None:
+        own = self.kit.layout.launchd_label
+        self.kit.put_plist(own)
+        code = amt_switch.kickstart_job(self.kit.host, self.kit.layout, label=own)
         self.assertEqual(code, 2)
         self.assertIn("could not kickstart", self.kit.out.getvalue())
         self.assertIn("ERROR:", self.kit.err.getvalue())

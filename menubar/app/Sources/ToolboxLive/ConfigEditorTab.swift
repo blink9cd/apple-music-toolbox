@@ -1,6 +1,6 @@
 // Config tab: guided form UI for viewing and editing backup_check, curation_export,
-// play_count_baseline, and scrobbler.json settings with live validation, native folder
-// pickers, lifecycle buttons, and atomic saves.
+// and play_count_baseline settings with live validation, native folder pickers,
+// lifecycle buttons, and atomic saves.
 //
 // Excluded from coverage as a real-host seam: SwiftUI and NSOpenPanel wiring only.
 import AppKit
@@ -18,7 +18,7 @@ struct ConfigEditorTab: View {
       VStack(alignment: .leading, spacing: 20) {
         HStack {
           VStack(alignment: .leading, spacing: 4) {
-            Text("Job & Scrobbler Configuration")
+            Text("Job Configuration")
               .font(.title2.bold())
             Text(
               "Validated and saved atomically (mode 0600). Installed LaunchAgents update "
@@ -52,7 +52,6 @@ struct ConfigEditorTab: View {
         backupSection
         curationSection
         baselineSection
-        scrobblerPortSection
       }
       .padding(20)
     }
@@ -60,6 +59,9 @@ struct ConfigEditorTab: View {
 
   private var backupSection: some View {
     let errors = state.panel.backupConfig.validationErrors()
+    let dirty =
+      !state.panel.backupConfigExists
+      || state.panel.backupConfig != state.panel.savedBackupConfig
     return GroupBox("Backup Check (backup_check/config.json)") {
       VStack(alignment: .leading, spacing: 10) {
         Text("Watched Music Folders").font(.subheadline.bold())
@@ -75,6 +77,7 @@ struct ConfigEditorTab: View {
               } label: {
                 Image(systemName: "trash")
               }
+              .accessibilityLabel("Remove \(path)")
               .buttonStyle(.borderless)
             }
           }
@@ -98,11 +101,17 @@ struct ConfigEditorTab: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
           GridRow {
             Text("Max backup age (days, 0 = skip):")
-            unboundedIntField(value: $state.panel.backupConfig.maxBackupAgeDays, minimum: 0)
+            unboundedIntField(
+              value: $state.panel.backupConfig.maxBackupAgeDays,
+              minimum: 0,
+              label: "Max backup age in days")
           }
           GridRow {
             Text("Max status age (days):")
-            unboundedIntField(value: $state.panel.backupConfig.maxStatusAgeDays, minimum: 1)
+            unboundedIntField(
+              value: $state.panel.backupConfig.maxStatusAgeDays,
+              minimum: 1,
+              label: "Max status age in days")
           }
           GridRow {
             Text("Daily run time (local):")
@@ -118,8 +127,13 @@ struct ConfigEditorTab: View {
         }
 
         validationIssues(errors)
+        if dirty && errors.isEmpty {
+          Text("Save changes before installing or reinstalling.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         HStack {
-          lifecycleButtons(.backupCheck)
+          lifecycleButtons(.backupCheck, canInstall: errors.isEmpty && !dirty)
           Spacer()
           Button(state.panel.configSaving ? "Saving…" : "Save Backup Check Config") {
             state.saveBackupConfig(state.panel.backupConfig)
@@ -133,6 +147,9 @@ struct ConfigEditorTab: View {
 
   private var curationSection: some View {
     let errors = state.panel.curationConfig.validationErrors()
+    let dirty =
+      !state.panel.curationConfigExists
+      || state.panel.curationConfig != state.panel.savedCurationConfig
     return GroupBox("Curation Export (curation_export/config.json)") {
       VStack(alignment: .leading, spacing: 10) {
         HStack {
@@ -147,11 +164,17 @@ struct ConfigEditorTab: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
           GridRow {
             Text("Keep snapshots (0 = keep all):")
-            unboundedIntField(value: $state.panel.curationConfig.keep, minimum: 0)
+            unboundedIntField(
+              value: $state.panel.curationConfig.keep,
+              minimum: 0,
+              label: "Keep snapshots count")
           }
           GridRow {
             Text("Max snapshot age (days):")
-            unboundedIntField(value: $state.panel.curationConfig.maxAgeDays, minimum: 1)
+            unboundedIntField(
+              value: $state.panel.curationConfig.maxAgeDays,
+              minimum: 1,
+              label: "Max snapshot age in days")
           }
           GridRow {
             Text("Daily run time (local):")
@@ -167,8 +190,13 @@ struct ConfigEditorTab: View {
         }
 
         validationIssues(errors)
+        if dirty && errors.isEmpty {
+          Text("Save changes before installing or reinstalling.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         HStack {
-          lifecycleButtons(.curationExport)
+          lifecycleButtons(.curationExport, canInstall: errors.isEmpty && !dirty)
           Spacer()
           Button(state.panel.configSaving ? "Saving…" : "Save Curation Export Config") {
             state.saveCurationConfig(state.panel.curationConfig)
@@ -182,12 +210,18 @@ struct ConfigEditorTab: View {
 
   private var baselineSection: some View {
     let errors = state.panel.baselineConfig.validationErrors()
+    let dirty =
+      !state.panel.baselineConfigExists
+      || state.panel.baselineConfig != state.panel.savedBaselineConfig
     return GroupBox("Play Count Baseline (play_count_baseline/config.json)") {
       VStack(alignment: .leading, spacing: 10) {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
           GridRow {
             Text("Max submission age (days):")
-            unboundedIntField(value: $state.panel.baselineConfig.maxAgeDays, minimum: 1)
+            unboundedIntField(
+              value: $state.panel.baselineConfig.maxAgeDays,
+              minimum: 1,
+              label: "Max submission age in days")
           }
           GridRow {
             Text("Daily run time (local):")
@@ -203,8 +237,13 @@ struct ConfigEditorTab: View {
         }
 
         validationIssues(errors)
+        if dirty && errors.isEmpty {
+          Text("Save changes before installing or reinstalling.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         HStack {
-          lifecycleButtons(.playCountBaseline)
+          lifecycleButtons(.playCountBaseline, canInstall: errors.isEmpty && !dirty)
           Spacer()
           Button(state.panel.configSaving ? "Saving…" : "Save Play Count Baseline Config") {
             state.saveBaselineConfig(state.panel.baselineConfig)
@@ -215,47 +254,16 @@ struct ConfigEditorTab: View {
       .padding(8)
     }
   }
-
-  private var scrobblerPortSection: some View {
-    let errors = state.panel.scrobblerConfig.validationErrors()
-    return GroupBox("Scrobbler Loopback Ports (scrobbler.json)") {
-      VStack(alignment: .leading, spacing: 10) {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-          GridRow {
-            Text("Store port (1024-65535):")
-            boundedIntField(
-              value: $state.panel.scrobblerConfig.storePort,
-              range: ScrobblerPortConfig.allowedPorts)
-          }
-          GridRow {
-            Text("Relay port (1024-65535):")
-            boundedIntField(
-              value: $state.panel.scrobblerConfig.relayPort,
-              range: ScrobblerPortConfig.allowedPorts)
-          }
-        }
-
-        validationIssues(errors)
-        HStack {
-          lifecycleButtons(.scrobbler)
-          Spacer()
-          Button(state.panel.configSaving ? "Saving…" : "Save Scrobbler Ports") {
-            state.saveScrobblerConfig(state.panel.scrobblerConfig)
-          }
-          .disabled(!state.canRunCommands || state.panel.configSaving || !errors.isEmpty)
-        }
-      }
-      .padding(8)
-    }
-  }
 }
 
 extension ConfigEditorTab {
-  @ViewBuilder func lifecycleButtons(_ target: LifecycleTarget) -> some View {
+  @ViewBuilder func lifecycleButtons(_ target: LifecycleTarget, canInstall: Bool) -> some View {
     let busy = !state.canRunCommands || state.panel.lifecycleBusy
     HStack(spacing: 8) {
-      Button("Install") { state.manageComponent(target, action: .install) }.disabled(busy)
-      Button("Reinstall") { state.manageComponent(target, action: .reinstall) }.disabled(busy)
+      Button("Install") { state.manageComponent(target, action: .install) }
+        .disabled(busy || !canInstall)
+      Button("Reinstall") { state.manageComponent(target, action: .reinstall) }
+        .disabled(busy || !canInstall)
       Button("Uninstall") {
         let dialog = ConfirmDialog(
           title: "Uninstall \(target.title)?",
@@ -272,23 +280,15 @@ extension ConfigEditorTab {
     }
   }
 
-  func unboundedIntField(value: Binding<Int>, minimum: Int) -> some View {
+  func unboundedIntField(value: Binding<Int>, minimum: Int, label: String) -> some View {
     HStack(spacing: 6) {
       TextField("", value: value, format: .number.grouping(.never))
         .textFieldStyle(.roundedBorder)
         .frame(width: 90)
+        .accessibilityLabel(label)
       Stepper("", value: value, in: minimum...Int.max)
         .labelsHidden()
-    }
-  }
-
-  func boundedIntField(value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-    HStack(spacing: 6) {
-      TextField("", value: value, format: .number.grouping(.never))
-        .textFieldStyle(.roundedBorder)
-        .frame(width: 90)
-      Stepper("", value: value, in: range)
-        .labelsHidden()
+        .accessibilityLabel(label)
     }
   }
 

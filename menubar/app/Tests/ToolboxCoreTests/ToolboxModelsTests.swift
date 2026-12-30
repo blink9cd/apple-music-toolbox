@@ -3,7 +3,7 @@ import Testing
 import ToolboxCore
 
 @Test func toolboxTabsAndConfigTargetsExposeIdentifiers() {
-  #expect(ToolboxTab.allCases.count == 5)
+  #expect(ToolboxTab.allCases.count == 4)
   for tab in ToolboxTab.allCases {
     #expect(!tab.title.isEmpty)
     #expect(!tab.symbol.isEmpty)
@@ -12,51 +12,6 @@ import ToolboxCore
   for target in ConfigTarget.allCases {
     #expect(target.id == target.rawValue)
   }
-}
-
-@Test func refusedListAndRetryDecodeCleanly() throws {
-  let listJSON = """
-    {
-      "refused_dir": "/var/tmp/refused",
-      "entries": [
-        {
-          "filename": "1700000001-p1-001.json",
-          "size_bytes": 256,
-          "listened_at": 1700000001,
-          "artist_name": "Alpha",
-          "track_name": "One",
-          "release_name": "Album",
-          "findings": ["bad duration"]
-        }
-      ]
-    }
-    """
-  let list = try ToolboxDecoders.decodeRefusedList(Data(listJSON.utf8))
-  #expect(list.refusedDir == "/var/tmp/refused")
-  #expect(list.entries.count == 1)
-  #expect(list.entries[0].id == "1700000001-p1-001.json")
-  #expect(list.entries[0].displayTitle == "Alpha - One")
-  #expect(list.entries[0].findings == ["bad duration"])
-
-  let unnamed = RefusedEntry(
-    filename: "raw.json",
-    sizeBytes: 10,
-    listenedAt: nil,
-    artistName: "",
-    trackName: "",
-    releaseName: "",
-    findings: [])
-  #expect(unnamed.displayTitle == "raw.json")
-
-  let retryJSON = """
-    {
-      "retried": ["a.json"],
-      "failed": [{"filename": "b.json", "error": "missing"}]
-    }
-    """
-  let retry = try ToolboxDecoders.decodeRefusedRetry(Data(retryJSON.utf8))
-  #expect(retry.retried == ["a.json"])
-  #expect(retry.failed == [RefusedRetryFailure(filename: "b.json", error: "missing")])
 }
 
 @Test func backupConfigValidatesAndDecodes() throws {

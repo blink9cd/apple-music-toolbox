@@ -1,6 +1,6 @@
 // The SwiftUI side's state: state.json read and drawn, FileWatch on state_file + watch_paths,
 // 60-second MenubarClock tick, LaunchdOverrides refresh, Open Status Window, Refresh Now,
-// Run Now kickstart actions, Open Scrobbler Log, and per-agent / Start at login switches.
+// Run Now kickstart actions, and per-agent / Start at login switches.
 //
 // Excluded from coverage as a real-host seam: it wires files, processes, run-loop timers, and
 // launchd overrides together. Pure logic lives in ToolboxCore; wiring is driven by
@@ -10,45 +10,6 @@ import Foundation
 import MenubarKitCore
 import MenubarKitViews
 import ToolboxCore
-
-/// Interactive window state grouped cleanly off the menu-bar properties.
-public struct InteractiveState {
-  public var selectedTab: ToolboxTab = .overview
-  var refusedEntries: [RefusedEntry] = []
-  var setAsideEntries: [RefusedEntry] = []
-  var refusedDir = ""
-  var refusedLoading = false
-  var refusedError: String?
-  var refusedMessage: String?
-  var retryingEntries: Set<String> = []
-  /// Whether plays are being set aside or put back.
-  var movingRefused = false
-  /// How many plays are set aside.
-  var setAsideCount = 0
-  /// The folder they are in, or nil until a list named it.
-  var setAsideDir: String?
-  var backupConfig = BackupCheckConfig()
-  var backupConfigExists = false
-  var curationConfig = CurationExportConfig()
-  var curationConfigExists = false
-  var baselineConfig = PlayCountBaselineConfig()
-  var baselineConfigExists = false
-  var scrobblerConfig = ScrobblerPortConfig()
-  var scrobblerConfigExists = false
-  var configLoading = false
-  var configSaving = false
-  var configError: String?
-  var configMessage: String?
-  var runningWorkflow: WorkflowKind?
-  var workflowResults: [WorkflowKind: WorkflowResult] = [:]
-  var workflowErrors: [WorkflowKind: String] = [:]
-  var doctorReport: DoctorReport?
-  var doctorLoading = false
-  var doctorError: String?
-  var lifecycleBusy = false
-  var lifecycleMessage: String?
-  var lifecycleError: String?
-}
 
 /// Host seams injected into `AppState` so tests never spawn real processes or quit the test host.
 struct AppSeams {
@@ -123,7 +84,7 @@ public final class AppState: ObservableObject {
   @Published private(set) var standing: StateStanding
   /// `not_installed` job identifiers hidden by the user.
   @Published var hiddenUninstalled: Set<String> = []
-  /// Interactive five-tab window state.
+  /// Interactive four-tab window state.
   @Published public var panel = InteractiveState()
 
   /// Parsed `settings.json` or the problem preventing it from loading.
@@ -132,8 +93,6 @@ public final class AppState: ObservableObject {
   let stateFilePath: String
   /// Path to `status.html`.
   let statusHTMLPath: String
-  /// Path to the scrobbler error log.
-  let scrobblerLogPath: String
   /// Upstream files watched alongside `state.json`.
   let watchPaths: [String]
 
@@ -159,7 +118,6 @@ public final class AppState: ObservableObject {
   init(
     settings: Result<ToolboxSettings, SettingsProblem>,
     fallbackDataDir: String,
-    fallbackScrobblerLog: String,
     seams: AppSeams
   ) {
     self.settings = settings
@@ -172,7 +130,6 @@ public final class AppState: ObservableObject {
     statusHTMLPath =
       loadedSettings?.statusHTML
       ?? (fallbackDataDir as NSString).appendingPathComponent("status.html")
-    scrobblerLogPath = loadedSettings?.scrobblerLog ?? fallbackScrobblerLog
     watchPaths = loadedSettings?.watchPaths ?? []
     let first = stateWatch.read(Self.load(stateFilePath), at: seams.clock.now)
     standing = first
@@ -189,21 +146,35 @@ public final class AppState: ObservableObject {
   /// Create and start the live application state reading from the user's home directory.
   public static func live() -> AppState {
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let settings = loadLiveSettings(home: home)
-    // Resolve fallback once before `start()` so any `PATH` update runs before background threads.
-    let startupRepairFallback: ToolboxSettings?
+    let loadedSettings = loadLiveSettings(home: home)
+    let settings = loadedSettings.map(\.settings)
+    let startupRepairLoaded: ToolboxSettings.Loaded?
     if case .failure = settings {
-      startupRepairFallback = loadRepairFallbackSettings(home: home)
+      startupRepairLoaded = loadRepairFallbackSettings(home: home)
     } else {
-      startupRepairFallback = nil
+      startupRepairLoaded = nil
+    }
+    let startupRepairFallback = startupRepairLoaded?.settings
+    let synthesizedPath: String?
+    if case .success(let resolved) = loadedSettings, let path = resolved.path {
+      synthesizedPath = path
+    } else {
+      synthesizedPath = startupRepairLoaded?.path
+    }
+    let commandRunner: ProcessCommandRunner
+    if let synthesizedPath {
+      commandRunner = ProcessCommandRunner(environment: {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = synthesizedPath
+        return env
+      })
+    } else {
+      commandRunner = ProcessCommandRunner()
     }
     let fallbackDataDir = home.appendingPathComponent(ToolboxSettings.defaultDataDirRelativePath)
       .path
-    let fallbackScrobblerLog = home.appendingPathComponent(
-      ToolboxSettings.defaultScrobblerLogRelativePath
-    ).path
     let seams = AppSeams(
-      runner: ProcessCommandRunner(),
+      runner: commandRunner,
       clock: RunLoopClock(),
       uid: getuid(),
       today: { Date() },
@@ -216,7 +187,6 @@ public final class AppState: ObservableObject {
     let state = AppState(
       settings: settings,
       fallbackDataDir: fallbackDataDir,
-      fallbackScrobblerLog: fallbackScrobblerLog,
       seams: seams)
     state.start()
     return state
@@ -302,9 +272,6 @@ public final class AppState: ObservableObject {
   /// Whether `Repair settings.json` can invoke `--mode repair-settings`.
   var canRepairSettings: Bool { repairCommandSettings != nil }
 
-  /// Whether the scrobbler error log currently exists on disk.
-  var canOpenScrobblerLog: Bool { FileManager.default.fileExists(atPath: scrobblerLogPath) }
-
   /// Whether a given job LaunchAgent is switched on per launchd overrides.
   func isAgentOn(_ label: String) -> Bool {
     LaunchdOverrides.isOn(label, in: disabled)
@@ -330,11 +297,6 @@ public final class AppState: ObservableObject {
     if !refreshing {
       runRefresh()
     }
-  }
-
-  /// Open the scrobbler error log in its default macOS app.
-  func openScrobblerLog() {
-    seams.openPath(scrobblerLogPath)
   }
 
   /// Run `menubar.py --mode refresh` to collect fresh state and regenerate `status.html`.
@@ -363,7 +325,7 @@ public final class AppState: ObservableObject {
       // A slow refresh says nothing about an earlier failure, which stays on show.
       if !refreshWasSlow {
         refreshFailed = failure != nil
-        refreshFailure = shouldOpen ? nil : failure
+        refreshFailure = failure
       }
       if shouldOpen {
         openStatusFailure = refreshWasSlow ? ToolboxCommands.pageNotReadyNote : failure

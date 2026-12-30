@@ -27,9 +27,6 @@ _NOW = datetime(2026, 12, 13, 16, 0, 0, tzinfo=timezone.utc)
 _LATER = _NOW + timedelta(minutes=5)
 #: The verdicts a tray built before the slow mark can read; any other fails its decoding.
 _OLD_VERDICTS = {"healthy", "attention", "error", "not_installed"}
-_SCROBBLER_OK = json.dumps(
-    {"format": 1, "summary": "healthy", "rows": [["agent", "loaded"]], "reasons": []}
-)
 #: How a probe can be late: past its limit, or saying so itself.
 _LATE: tuple[BaseException | int, ...] = (
     subprocess.TimeoutExpired(["probe"], 120.0),
@@ -47,7 +44,6 @@ class ProbeCase(unittest.TestCase):
         self.answers: dict[str, BaseException | tuple[int, str]] = {}
         self.kit.host = dataclasses.replace(self.kit.host, run=self._run)
         for key in (
-            "scrobbler_label",
             "curation_label",
             "backup_label",
             "baseline_label",
@@ -68,7 +64,6 @@ class ProbeCase(unittest.TestCase):
     def _answer_all(self, code: int) -> None:
         self.answers = {
             "runner": (code, "runner line\n"),
-            "scrobbler": (code, _SCROBBLER_OK),
             "curation_export": (code, "curation line\n"),
             "backup_check": (code, "backup line\n"),
             "play_count_baseline": (code, "baseline line\n"),
@@ -117,10 +112,8 @@ class SlowProbeTest(ProbeCase):
                     self.assertEqual(held["answered_at"], "2026-12-13T16:00:00Z")
                 self.assertIs(state["runner"]["healthy"], True)
                 self.assertEqual(state["runner"]["summary"], "runner line")
-                self.assertEqual([j["verdict"] for j in state["jobs"]], ["healthy"] * 4)
-                self.assertEqual(state["jobs"][1]["summary"], "curation line")
-                rows = state["jobs"][0]["details"]["rows"]
-                self.assertEqual(rows, [["agent", "loaded"]])
+                self.assertEqual([j["verdict"] for j in state["jobs"]], ["healthy"] * 3)
+                self.assertEqual(state["jobs"][0]["summary"], "curation line")
 
     def test_a_late_probe_holds_a_known_failure_across_many_refreshes(self) -> None:
         self._answer_all(1)
@@ -129,9 +122,9 @@ class SlowProbeTest(ProbeCase):
         for minutes in (5, 10, 15):
             self._refresh(_NOW + timedelta(minutes=minutes))
         state = self._state()
-        self.assertEqual([j["verdict"] for j in state["jobs"]], ["attention"] * 4)
-        self.assertEqual(state["jobs"][2]["reasons"], ["backup line"])
-        self.assertEqual(state["jobs"][2]["answered_at"], "2026-12-13T16:00:00Z")
+        self.assertEqual([j["verdict"] for j in state["jobs"]], ["attention"] * 3)
+        self.assertEqual(state["jobs"][1]["reasons"], ["backup line"])
+        self.assertEqual(state["jobs"][1]["answered_at"], "2026-12-13T16:00:00Z")
         self.assertIs(state["runner"]["healthy"], False)
 
     def test_a_late_probe_with_no_earlier_answer_is_waiting(self) -> None:
@@ -144,7 +137,6 @@ class SlowProbeTest(ProbeCase):
             self.assertIs(waiting["slow"], True)
             self.assertIsNone(waiting["answered_at"])
             self.assertEqual(waiting["summary"], amt_answers.WAITING_SUMMARY)
-        self.assertNotIn("rows", state["jobs"][0]["details"])
 
     def test_an_answer_ends_the_slowness(self) -> None:
         self._late_all(_LATE[0])
@@ -159,26 +151,26 @@ class SlowProbeTest(ProbeCase):
         plist = self.kit.put_plist(self.kit.layout.extras["backup_label"])
         plist.unlink()
         self._refresh()
-        self.assertIs(self._state()["jobs"][2]["slow"], False)
+        self.assertIs(self._state()["jobs"][1]["slow"], False)
         plist.write_bytes(b"invented plist")
         self._late_all(_LATE[0])
         self._refresh(_LATER)
-        self.assertIsNone(self._state()["jobs"][2]["answered_at"])
+        self.assertIsNone(self._state()["jobs"][1]["answered_at"])
 
     def test_exit_2_is_a_failure_even_while_a_later_probe_is_late(self) -> None:
         # What `curation_export --mode status` prints for a folder that is gone.
         self.answers["curation_export"] = (2, "output directory is missing\n")
-        self.answers["scrobbler"] = (2, json.dumps({"summary": "agent not loaded"}))
+        self.answers["backup_check"] = (2, json.dumps({"summary": "config unreadable"}))
         self._refresh()
         for now in (_NOW, _LATER):
             jobs = self._state()["jobs"]
             self.assertEqual([j["verdict"] for j in jobs[:2]], ["error"] * 2)
-            self.assertEqual(jobs[1]["reasons"], ["output directory is missing"])
+            self.assertEqual(jobs[0]["reasons"], ["output directory is missing"])
             page = (self.target / amt_collect.STATUS_HTML_NAME).read_text("utf-8")
             self.assertIn('<span class="st bad">Error</span>', page)
             self.assertNotIn("Cannot Judge", page)
-            self.assertNotIn("cannot_judge", jobs[1])
-            self.assertIs(jobs[1]["slow"], now is _LATER)
+            self.assertNotIn("cannot_judge", jobs[0])
+            self.assertIs(jobs[0]["slow"], now is _LATER)
             self._late_all(_LATE[0])
             self._refresh(_LATER)
 
@@ -255,12 +247,12 @@ class SlowProbeTest(ProbeCase):
             {"format": 99},
             {"format": 1, "jobs": 7, "runner": 7},
             {"format": 1, "jobs": [7, {"id": 7}], "runner": {}},
-            {"format": 1, "jobs": [{"id": "scrobbler", "installed": True}]},
+            {"format": 1, "jobs": [{"id": "curation_export", "installed": True}]},
             {
                 "format": 1,
                 "runner": {"installed": True},
                 "jobs": [
-                    {"id": "scrobbler", "installed": True, "verdict": "odd"},
+                    {"id": "curation_export", "installed": True, "verdict": "odd"},
                     {"id": "backup_check", "installed": True, "verdict": "healthy"},
                 ],
             },

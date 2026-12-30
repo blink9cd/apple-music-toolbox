@@ -9,7 +9,7 @@ Every job that runs under launchd repeats one sequence: write the plist, boot ou
 copy, wait until launchd says it is gone, bootstrap the new one, and wait until launchd says it
 is loaded. Each tool that carries its own copy of that sequence is one more place for a step to
 be skipped or a wait to be trusted on an exit code. This module is that sequence written once;
-in this repository the scrobbler's installer uses it.
+in this repository the scheduled tools and menubar installer use it.
 
 It decides nothing about what an agent runs. The caller hands it a label, the plist's path and
 the plist's bytes, and builds those bytes however it likes; `build_keepalive_plist` is there
@@ -284,8 +284,8 @@ launchd_agent.install_agent(
 )
 ```
 
-A caller reaches the module at one fixed candidate under the repository root (the
-scrobbler tries one fixed `parents[1]` path per library).
+A caller reaches the module at one fixed candidate under the repository root (each
+app tool tries one fixed `parents[1]` path per library).
 
 ## How it finds its own libraries
 

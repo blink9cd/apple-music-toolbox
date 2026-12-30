@@ -260,6 +260,8 @@ def run_export(
             now=now,
         )
         if result.error is not None:
+            if result.rejected:
+                raise Refused(result.error)
             raise CannotStart(result.error)
         return summary, result
     assert output is not None

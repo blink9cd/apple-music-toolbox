@@ -29,7 +29,7 @@ SRC_DIR: Final = Path(__file__).resolve().parent / "src"
 sys.path.insert(0, str(SRC_DIR))
 # The shared libraries, each at one fixed place: directly under the project root, which
 # is this file's grandparent. Deliberately not a search up the ancestors, as in
-# scrobbler.py: that would also put any same-named folder above the checkout on
+# runner.py: that would also put any same-named folder above the checkout on
 # sys.path. Each entry is a library folder's path below the root and the module that
 # marks it: swift_gate's signing reader and run model live in that tool's private src/,
 # the rest at the top of their own folders.

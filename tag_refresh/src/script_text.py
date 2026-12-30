@@ -40,9 +40,9 @@ from types import MappingProxyType
 #: which a crafted tag could push past a call's time bound. This one is about linear
 #: (measured on an idle machine: about 0.1, 0.4 and 4.4 s at 4,000, 16,000 and 64,000
 #: code points; about three times that under heavy load). An empty list is answered
-#: first, because ``string id {}`` crashes osascript (measured: exit 139). The Swift
-#: copy in the scrobbler's ``MusicScripts.swift`` is held equal to this text by
-#: tag_refresh's ``test_script_text.py``.
+#: first, because ``string id {}`` crashes osascript (measured: exit 139).
+#: ``recently_added``'s copy is held equal to this text by tag_refresh's
+#: ``test_script_text.py``.
 ESCAPE_HANDLER = """on escapedText(theText)
   if theText is missing value then return ""
   set savedDelimiters to AppleScript's text item delimiters

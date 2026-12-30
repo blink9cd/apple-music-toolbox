@@ -1,9 +1,9 @@
 """`switch`, `kickstart`, `enable`, and `disable` wrappers with strict label allowlists.
 
-`switch_job` toggles strictly the four declared toolbox jobs (`scrobbler_label`,
-`curation_label`, `backup_label`, and `baseline_label`) and refuses any other label
-(including the tray's own) with exit 2 before touching launchd. `kickstart_job` allows
-only the three scheduled jobs (`curation_label`, `backup_label`, `baseline_label`),
+`switch_job` toggles strictly the three declared toolbox jobs (`curation_label`,
+`backup_label`, and `baseline_label`) and refuses any other label (including the tray's
+own) with exit 2 before touching launchd. `kickstart_job` allows only the three scheduled
+jobs (`curation_label`, `backup_label`, `baseline_label`),
 verifies the agent's plist exists, and invokes `/bin/launchctl kickstart
 gui/<uid>/<label>`, under `launchd_agent`'s own limit for one launchctl call, so Runner
 TCC grants are preserved. `switch_own` toggles the tray's own launchd agent through
@@ -18,6 +18,7 @@ from __future__ import annotations
 import subprocess
 from typing import Final
 
+import amt_config
 import amt_layout
 import launchd_agent
 import mk_layout
@@ -86,7 +87,7 @@ def kickstart_job(
             mk_switch.EXIT_CANNOT,
         )
     plist = layout.paths(host.home).launch_agents_dir / f"{label}.plist"
-    if not plist.is_file():
+    if not amt_config.is_real_file(plist):
         return _kickstart_error(
             host,
             f"{label} has no plist in the LaunchAgents folder",

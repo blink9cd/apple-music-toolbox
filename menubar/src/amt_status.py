@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 from typing import Final
 
+import amt_config
 import amt_install
 import app_location
 import atomic_write
@@ -101,7 +102,7 @@ def gather_status(host: Host, layout: mk_layout.Layout) -> mk_status.StatusRepor
     if is_off:
         return mk_status.off_report(TOOL, (OFF_ROW,))
     paths = layout.paths(host.home)
-    if not paths.launch_agent_plist.exists():
+    if not amt_config.is_real_file(paths.launch_agent_plist):
         cannot = mk_status.Reason(
             mk_status.CANNOT_JUDGE, "the app agent is not installed"
         )

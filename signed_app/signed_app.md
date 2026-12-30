@@ -4,8 +4,8 @@ The generic steps behind a small signed macOS app built from a Swift package and
 under launchd: build it, assemble its `.app` bundle, sign and verify it, and put it in
 place. It is a shared library with no command line, like `launchd_agent`; an app's own
 CLI supplies its names, its package, its folders, and its messages, and calls these
-steps. Two apps call it: the scrobbler ([`scrobbler.md`](../scrobbler/scrobbler.md)) and
-the runner ([`runner.md`](../runner/runner.md)).
+steps. Two apps call it: the runner ([`runner.md`](../runner/runner.md)) and
+the menu-bar tray ([`menubar.md`](../menubar/menubar.md)).
 
 ## Why a library
 
@@ -24,7 +24,7 @@ Writing them once keeps one set of tests and one set of fixes behind every app.
 The modules live in `src/`. A caller reaches them by importing `signed_app.py`, the front
 module beside it, which puts `src/` on `sys.path` and then the shared libraries those
 modules import (`atomic_write`, `bounded_run`, `launchd_agent`, swift_gate's `src/` and `inkscape_locate`), each at one
-fixed place directly under the project root. The scrobbler and the runner find
+fixed place directly under the project root. The runner and the menu-bar tray find
 `signed_app.py` the same way, in the folder of that name beside their own.
 
 | Module | What it holds |

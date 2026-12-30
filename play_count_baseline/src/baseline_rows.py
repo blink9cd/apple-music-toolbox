@@ -40,7 +40,7 @@ _NUMBER = rf"[0-9]{{1,{_MAX_NUMBER_DIGITS}}}"
 #: Any text field: no tab (a field boundary) and no carriage return (a text-mode read
 #: turns one into a linefeed).
 _TEXT = r"[^\t\r\x00]*"
-#: The scrobbler's date parts, ``Y/M/D/seconds-after-midnight``, or empty for none.
+#: Date parts as emitted by the AppleScript listing, ``Y/M/D/seconds-after-midnight``, or empty for none.
 _DATE_PARTS = r"(?:[0-9]{1,4}/[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,5})?"
 #: A listing row, tab separated, in this order: a 16-digit hex persistent ID (either
 #: case), name, artist, album, album artist, disc number, duration in milliseconds

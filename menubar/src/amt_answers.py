@@ -26,10 +26,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
@@ -125,7 +126,7 @@ def _strings(raw: object) -> tuple[str, ...]:
 
 
 def from_object(code: int, parsed: Mapping[str, object]) -> Answer:
-    """The answer of a tool that exited `code` and printed the object the scrobbler's does."""
+    """The answer of a tool that exited `code` and printed a status JSON object."""
     raw, summary = parsed.get("reasons"), parsed.get("summary")
     topics = parsed.get("unchecked")
     texts = [item.get("text") for item in amt_problems.dicts(raw)]
@@ -151,6 +152,24 @@ def from_line(done: subprocess.CompletedProcess[str], *, title: str) -> Answer:
     )
     answer = judged(done.returncode, line or fallback, (line or fallback,))
     return dataclasses.replace(answer, unchecked=True)
+
+
+def utc_iso(moment: datetime) -> str:
+    """Format `moment` as a UTC ISO-8601 string (`YYYY-MM-DDTHH:MM:SSZ`)."""
+    return moment.astimezone(timezone.utc).strftime(TIME_FORMAT)
+
+
+def unix_to_iso(value: object) -> str | None:
+    """Convert a numeric Unix timestamp to UTC ISO-8601, or None when absent/invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+        if not math.isfinite(seconds):
+            return None
+        return utc_iso(datetime.fromtimestamp(seconds, tz=timezone.utc))
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def is_written_time(value: object) -> bool:
@@ -220,4 +239,6 @@ class LastState:
             slow=True,
             answered_at=answered_at,
             problems=amt_problems.read(entry.get("problems")),
+            unchecked=entry.get("unchecked") is True,
+            unchecked_topics=_strings(entry.get("unchecked_topics")),
         )

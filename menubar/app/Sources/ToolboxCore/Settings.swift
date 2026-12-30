@@ -25,7 +25,7 @@ public struct SettingsProblem: Error, Equatable, Sendable {
   }
 }
 
-/// The installer's `settings.json`: interpreter, entry script, state/HTML/log paths, and
+/// The installer's `settings.json`: interpreter, entry script, state/HTML paths, and
 /// upstream watch paths.
 public struct ToolboxSettings: Decodable, Equatable, Sendable {
   /// The largest settings file read, in bytes.
@@ -36,8 +36,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   public static let displayName = "Apple Music Toolbox"
   /// The launchd label of the menu-bar app's own agent.
   public static let loginLabel = "local.apple-music-toolbox.menubar"
-  /// The default launchd label of the scrobbler agent.
-  public static let scrobblerLabel = "local.listensmith.scrobbler"
   /// The default launchd label of the daily curation export agent.
   public static let curationLabel = "local.music-curation-export.daily"
   /// The default launchd label of the daily backup check agent.
@@ -50,9 +48,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   /// The default data directory relative to the user's home directory.
   public static let defaultDataDirRelativePath =
     "Library/Application Support/apple_music_toolbox/menubar"
-  /// The default scrobbler error log path relative to the user's home directory.
-  public static let defaultScrobblerLogRelativePath =
-    "Library/Application Support/listensmith/scrobbler/logs/err.log"
 
   /// The format number.
   public let format: Int
@@ -64,8 +59,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   public let stateFile: String
   /// The path to `status.html`.
   public let statusHTML: String
-  /// The path to the scrobbler error log.
-  public let scrobblerLog: String
   /// Upstream state/config files watched for changes.
   public let watchPaths: [String]
 
@@ -76,7 +69,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
     menubarScript: String,
     stateFile: String,
     statusHTML: String,
-    scrobblerLog: String,
     watchPaths: [String]
   ) {
     self.format = format
@@ -84,7 +76,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
     self.menubarScript = menubarScript
     self.stateFile = stateFile
     self.statusHTML = statusHTML
-    self.scrobblerLog = scrobblerLog
     self.watchPaths = watchPaths
   }
 
@@ -93,7 +84,6 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
     case menubarScript = "menubar_script"
     case stateFile = "state_file"
     case statusHTML = "status_html"
-    case scrobblerLog = "scrobbler_log"
     case watchPaths = "watch_paths"
   }
 
@@ -139,8 +129,7 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
   /// Whether every path in `settings` is safe to pass to child commands or watchers.
   private static func isValid(_ settings: ToolboxSettings) -> Bool {
     let requiredPaths = [
-      settings.python, settings.menubarScript, settings.stateFile,
-      settings.statusHTML, settings.scrobblerLog,
+      settings.python, settings.menubarScript, settings.stateFile, settings.statusHTML,
     ]
     return requiredPaths.allSatisfy(isValidAbsolutePath)
       && settings.watchPaths.allSatisfy(isValidAbsolutePath)
@@ -193,14 +182,12 @@ public struct ToolboxSettings: Decodable, Equatable, Sendable {
     let dataDir = (home as NSString).appendingPathComponent(defaultDataDirRelativePath)
     let stateFile = (dataDir as NSString).appendingPathComponent("state.json")
     let statusHTML = (dataDir as NSString).appendingPathComponent("status.html")
-    let scrobblerLog = (home as NSString).appendingPathComponent(defaultScrobblerLogRelativePath)
     return ToolboxSettings(
       format: supportedFormat,
       python: runtime.python,
       menubarScript: runtime.script,
       stateFile: stateFile,
       statusHTML: statusHTML,
-      scrobblerLog: scrobblerLog,
       watchPaths: []
     )
   }

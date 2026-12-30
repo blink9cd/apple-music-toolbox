@@ -39,25 +39,7 @@ class SettingsTest(unittest.TestCase):
                 "menubar_script": str(SCRIPT),
                 "state_file": str(data_dir / "state.json"),
                 "status_html": str(data_dir / "status.html"),
-                "scrobbler_log": str(
-                    home
-                    / "Library"
-                    / "Application Support"
-                    / "listensmith"
-                    / "scrobbler"
-                    / "logs"
-                    / "err.log"
-                ),
                 "watch_paths": [
-                    str(
-                        home
-                        / "Library"
-                        / "Application Support"
-                        / "listensmith"
-                        / "scrobbler"
-                        / "state"
-                        / "status.json"
-                    ),
                     str(
                         home
                         / "Library"
@@ -147,6 +129,13 @@ class InstallTest(unittest.TestCase):
         with self.assertRaisesRegex(mk_bundle.Refused, "not an absolute path"):
             self._install(python="python3")
         self._nothing_written()
+
+    def test_refuses_control_char_interpreter_before_anything_is_written(self) -> None:
+        for bad in ("/venv/bin/python3\n", "/venv/bin/python3\x00", "/venv/bin/py\x7f"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(mk_bundle.Refused, "control characters"):
+                    self._install(python=bad)
+                self._nothing_written()
 
     @unittest.skipIf(sys.platform == "win32", "installing a macOS tray needs POSIX")
     def test_missing_signing_setting_falls_back_to_adhoc_with_warning(self) -> None:

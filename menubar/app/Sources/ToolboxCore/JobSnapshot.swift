@@ -60,151 +60,9 @@ public struct JobSchedule: Decodable, Equatable, Sendable {
   }
 }
 
-/// Currently playing track metadata reported by the scrobbler daemon.
-public struct NowPlaying: Decodable, Equatable, Sendable {
-  /// Artist name, if reported.
-  public let artistName: String?
-  /// Track title, if reported.
-  public let trackName: String?
-  /// Album or release title, if reported.
-  public let releaseName: String?
-
-  public init(artistName: String? = nil, trackName: String? = nil, releaseName: String? = nil) {
-    self.artistName = artistName
-    self.trackName = trackName
-    self.releaseName = releaseName
-  }
-
-  /// Decode each field leniently so a mistyped entry never discards `state.json`.
-  public init(from decoder: any Decoder) throws {
-    guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
-      self.init()
-      return
-    }
-    self.init(
-      artistName: container.decodeLossy(String.self, forKey: .artistName),
-      trackName: container.decodeLossy(String.self, forKey: .trackName),
-      releaseName: container.decodeLossy(String.self, forKey: .releaseName))
-  }
-
-  /// Concise single-line label, or nil when all fields are empty.
-  public var displayText: String? {
-    let head = [artistName, trackName].compactMap { val -> String? in
-      guard let val, !val.isEmpty else { return nil }
-      return val
-    }.joined(separator: " - ")
-    guard !head.isEmpty else { return nil }
-    if let releaseName, !releaseName.isEmpty { return "\(head) (\(releaseName))" }
-    return head
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case artistName = "artist_name"
-    case trackName = "track_name"
-    case releaseName = "release_name"
-  }
-}
-
-extension KeyedDecodingContainer {
-  /// Return the decoded optional value, or `nil` when absent or mistyped.
-  fileprivate func decodeLossy<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
-    (try? decodeIfPresent(type, forKey: key)) ?? nil
-  }
-}
-
-/// Optional per-job live telemetry decoded from `state.json`'s `details` object.
-public struct JobDetails: Decodable, Equatable, Sendable {
-  public let nowPlaying: NowPlaying?
-  public let musicRunning: Bool?
-  public let playing: Bool?
-  public let queueBacklog: Int?
-  public let refusedCount: Int?
-  public let unrecordableCount: Int?
-  public let heartbeatAt: String?
-  public let startedAt: String?
-  public let oldestQueuedAt: String?
-  public let lastQueuedAt: String?
-  public let lastSentAt: String?
-  public let lastSendError: String?
-  public let automationDenied: Bool?
-  public let automationAskedAt: String?
-
-  public init(
-    nowPlaying: NowPlaying? = nil,
-    musicRunning: Bool? = nil,
-    playing: Bool? = nil,
-    queueBacklog: Int? = nil,
-    refusedCount: Int? = nil,
-    unrecordableCount: Int? = nil,
-    heartbeatAt: String? = nil,
-    startedAt: String? = nil,
-    oldestQueuedAt: String? = nil,
-    lastQueuedAt: String? = nil,
-    lastSentAt: String? = nil,
-    lastSendError: String? = nil,
-    automationDenied: Bool? = nil,
-    automationAskedAt: String? = nil
-  ) {
-    self.nowPlaying = nowPlaying
-    self.musicRunning = musicRunning
-    self.playing = playing
-    self.queueBacklog = queueBacklog
-    self.refusedCount = refusedCount
-    self.unrecordableCount = unrecordableCount
-    self.heartbeatAt = heartbeatAt
-    self.startedAt = startedAt
-    self.oldestQueuedAt = oldestQueuedAt
-    self.lastQueuedAt = lastQueuedAt
-    self.lastSentAt = lastSentAt
-    self.lastSendError = lastSendError
-    self.automationDenied = automationDenied
-    self.automationAskedAt = automationAskedAt
-  }
-
-  /// Decode each field leniently so a mistyped telemetry value never discards `state.json`.
-  public init(from decoder: any Decoder) throws {
-    guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
-      self.init()
-      return
-    }
-    self.init(
-      nowPlaying: container.decodeLossy(NowPlaying.self, forKey: .nowPlaying),
-      musicRunning: container.decodeLossy(Bool.self, forKey: .musicRunning),
-      playing: container.decodeLossy(Bool.self, forKey: .playing),
-      queueBacklog: container.decodeLossy(Int.self, forKey: .queueBacklog),
-      refusedCount: container.decodeLossy(Int.self, forKey: .refusedCount),
-      unrecordableCount: container.decodeLossy(Int.self, forKey: .unrecordableCount),
-      heartbeatAt: container.decodeLossy(String.self, forKey: .heartbeatAt),
-      startedAt: container.decodeLossy(String.self, forKey: .startedAt),
-      oldestQueuedAt: container.decodeLossy(String.self, forKey: .oldestQueuedAt),
-      lastQueuedAt: container.decodeLossy(String.self, forKey: .lastQueuedAt),
-      lastSentAt: container.decodeLossy(String.self, forKey: .lastSentAt),
-      lastSendError: container.decodeLossy(String.self, forKey: .lastSendError),
-      automationDenied: container.decodeLossy(Bool.self, forKey: .automationDenied),
-      automationAskedAt: container.decodeLossy(String.self, forKey: .automationAskedAt))
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case playing
-    case nowPlaying = "now_playing"
-    case musicRunning = "music_running"
-    case queueBacklog = "queue_backlog"
-    case refusedCount = "refused_count"
-    case unrecordableCount = "unrecordable_count"
-    case heartbeatAt = "heartbeat_at"
-    case startedAt = "started_at"
-    case oldestQueuedAt = "oldest_queued_at"
-    case lastQueuedAt = "last_queued_at"
-    case lastSentAt = "last_sent_at"
-    case lastSendError = "last_send_error"
-    case automationDenied = "automation_denied"
-    case automationAskedAt = "automation_asked_at"
-  }
-}
-
 /// Decoded status entry for one toolbox job inside `state.json`.
 public struct JobSnapshot: Equatable, Sendable {
-  /// Stable job identifier (`scrobbler`, `curation_export`, `backup_check`).
+  /// Stable job identifier (`curation_export`, `backup_check`, `play_count_baseline`).
   public let id: String
   /// Display title shown in the menu and settings.
   public let title: String
@@ -238,8 +96,6 @@ public struct JobSnapshot: Equatable, Sendable {
   /// The topics nothing was learned about: a problem whose cause starts with one may still
   /// stand.
   public let uncheckedTopics: [String]
-  /// Optional live telemetry decoded from the job's `details` block.
-  public let details: JobDetails?
 
   /// Construct a job snapshot directly.
   public init(
@@ -258,8 +114,7 @@ public struct JobSnapshot: Equatable, Sendable {
     answeredAt: Date? = nil,
     problems: [JobProblem] = [],
     unchecked: Bool = false,
-    uncheckedTopics: [String] = [],
-    details: JobDetails? = nil
+    uncheckedTopics: [String] = []
   ) {
     self.id = id
     self.title = title
@@ -277,7 +132,6 @@ public struct JobSnapshot: Equatable, Sendable {
     self.problems = problems
     self.unchecked = unchecked
     self.uncheckedTopics = uncheckedTopics
-    self.details = details
   }
 
   /// Whether the job is on this machine. A slow job that has never answered is, though its
@@ -325,11 +179,10 @@ struct RawJobSnapshot: Decodable {
   let problems: [RawJobProblem]?
   let unchecked: Bool?
   let uncheckedTopics: [String]?
-  let details: JobDetails?
 
   private enum CodingKeys: String, CodingKey {
     case id, title, label, kind, installed, verdict, summary, reasons, schedule, slow
-    case problems, unchecked, details
+    case problems, unchecked
     case uncheckedTopics = "unchecked_topics"
     case lastActivityAt = "last_activity_at"
     case logPath = "log_path"
@@ -347,7 +200,7 @@ struct RawJobSnapshot: Decodable {
       summary: summary, reasons: reasons, lastActivityAt: lastActivity, schedule: schedule,
       logPath: logPath, slow: isSlow, answeredAt: answered,
       problems: (problems ?? []).compactMap(\.problem), unchecked: unchecked ?? false,
-      uncheckedTopics: uncheckedTopics ?? [], details: details)
+      uncheckedTopics: uncheckedTopics ?? [])
   }
 }
 

@@ -51,23 +51,22 @@ class ManageComponentTest(unittest.TestCase):
                     action=act,
                 )
 
-    def test_runner_and_scrobbler_install_reinstall_uninstall(self) -> None:
+    def test_runner_install_reinstall_uninstall(self) -> None:
         calls: list[list[str]] = []
         host = self._recording_host(calls)
         assert isinstance(host, type(self.kit.host))
-        for comp in ("runner", "scrobbler"):
-            for act in ("install", "reinstall", "uninstall"):
-                res = amt_lifecycle.manage_component(
-                    host,
-                    self.kit.layout,
-                    python=str(self.kit.python),
-                    toolbox_root=self.toolbox_root,
-                    component=comp,
-                    action=act,
-                )
-                self.assertTrue(res["ok"])
-                expected_verb = "uninstall" if act == "uninstall" else "install"
-                self.assertEqual(calls[-1][2], expected_verb)
+        for act in ("install", "reinstall", "uninstall"):
+            res = amt_lifecycle.manage_component(
+                host,
+                self.kit.layout,
+                python=str(self.kit.python),
+                toolbox_root=self.toolbox_root,
+                component="runner",
+                action=act,
+            )
+            self.assertTrue(res["ok"])
+            expected_verb = "uninstall" if act == "uninstall" else "install"
+            self.assertEqual(calls[-1][2], expected_verb)
 
     def test_scheduled_jobs_pass_saved_config_args_on_install(self) -> None:
         calls: list[list[str]] = []

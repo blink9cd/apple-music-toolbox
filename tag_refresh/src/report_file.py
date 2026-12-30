@@ -220,6 +220,7 @@ def refuse_output_lists(
     whole_library: bool,
 ) -> None:
     """Exit 2 through *parser* when any explicit-mode output list cannot be written."""
+    seen: dict[Path, str] = {}
     for flag, target in targets:
         if target is None:
             continue
@@ -230,6 +231,10 @@ def refuse_output_lists(
         reason = refusal(target)
         if reason is not None:
             parser.error(f"{flag}: {reason}")
+        resolved = target.resolve()
+        if resolved in seen:
+            parser.error(f"{flag} and {seen[resolved]} must not name the same file")
+        seen[resolved] = flag
 
 
 def refuse_html_to_stdout(args: argparse.Namespace) -> str | None:
@@ -292,6 +297,9 @@ def write_path_list(
         raw = os.fsencode(path)
         if b"\n" in raw:
             notice(f"{flag}: {path}: holds a linefeed, so it is not written")
+            continue
+        if b"\r" in raw:
+            notice(f"{flag}: {path}: holds a carriage return, so it is not written")
             continue
         lines.append(raw + b"\n")
     try:

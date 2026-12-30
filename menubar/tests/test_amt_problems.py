@@ -26,7 +26,7 @@ _LATE = subprocess.TimeoutExpired(["probe"], 120.0)
 
 
 def _status(*reasons: Mapping[str, object]) -> str:
-    """One `scrobbler.py status --json` answer with `reasons`."""
+    """One status JSON answer with `reasons`."""
     return json.dumps({"format": 1, "summary": "x", "rows": [], "reasons": reasons})
 
 
@@ -40,13 +40,13 @@ class EntryProblemsTest(ProbeCase):
 
     def test_a_healthy_job_has_none(self) -> None:
         self._refresh()
-        self.assertEqual([self.problems(index) for index in range(4)], [[], [], [], []])
+        self.assertEqual([self.problems(index) for index in range(3)], [[], [], []])
 
-    def test_each_scrobbler_reason_is_one_with_the_tools_cause(self) -> None:
+    def test_each_reason_is_one_with_the_tools_cause(self) -> None:
         moving = {
             "kind": "needs attention",
-            "text": "the app's heartbeat is 200 s old",
-            "cause": "no heartbeat since 1797177400",
+            "text": "latest snapshot is 10 days old",
+            "cause": "stale: 2026-12-03",
         }
         fixed = {"kind": "cannot judge", "text": "launchctl gave an unexpected answer"}
         late = {
@@ -54,7 +54,7 @@ class EntryProblemsTest(ProbeCase):
             "text": "the signature was not checked: codesign ran out of time",
             "timed_out": True,
         }
-        self.answers["scrobbler"] = (2, _status(moving, fixed, late))
+        self.answers["curation_export"] = (2, _status(moving, fixed, late))
         self._refresh()
         self.assertEqual(
             self.problems(0),
@@ -69,12 +69,10 @@ class EntryProblemsTest(ProbeCase):
         )
 
     def test_an_answer_that_left_checks_out_names_them(self) -> None:
-        # A healthy answer too: the scrobbler forgets a refused token when it restarts.
-        topics = ["automation", "send"]
+        topics = ["runner", "snapshot"]
         for name, index in (
-            ("scrobbler", 0),
-            ("curation_export", 1),
-            ("play_count_baseline", 3),
+            ("curation_export", 0),
+            ("play_count_baseline", 2),
         ):
             for code in (0, 1):
                 with self.subTest(name=name, code=code):
@@ -100,7 +98,7 @@ class EntryProblemsTest(ProbeCase):
             with self.subTest(more=more):
                 self.answers["backup_check"] = (1, json.dumps(late_status | more))
                 self._refresh()
-                entry = self._state()["jobs"][2]
+                entry = self._state()["jobs"][1]
                 self.assertIs(entry["unchecked"], unchecked)
                 self.assertEqual(entry["unchecked_topics"], topics)
 
@@ -113,14 +111,14 @@ class EntryProblemsTest(ProbeCase):
         }
         self.answers["backup_check"] = (1, _status(reason))
         self._refresh()
-        self.assertEqual(self.problems(2)[0]["causes"], reason["causes"])
+        self.assertEqual(self.problems(1)[0]["causes"], reason["causes"])
         # A slow answer after it keeps them.
         self.answers["backup_check"] = _LATE
         self._refresh(_LATER + timedelta(minutes=5))
-        self.assertEqual(self.problems(2)[0]["causes"], reason["causes"])
+        self.assertEqual(self.problems(1)[0]["causes"], reason["causes"])
 
     def test_an_answer_that_cannot_be_read_checked_nothing(self) -> None:
-        for name, index in (("scrobbler", 0), ("backup_check", 2)):
+        for name, index in (("curation_export", 0), ("backup_check", 1)):
             for answer in ((1, "not JSON"), (2, "[]"), OSError("no interpreter")):
                 with self.subTest(name=name, answer=answer):
                     self.answers[name] = answer
@@ -142,7 +140,7 @@ class EntryProblemsTest(ProbeCase):
         }
         self.answers["backup_check"] = (2, _status(runner, run))
         self._refresh()
-        entry = self._state()["jobs"][2]
+        entry = self._state()["jobs"][1]
         self.assertEqual(entry["reasons"], [runner["text"], run["text"]])
         self.assertEqual(
             [(found["cause"], found["verdict"]) for found in entry["problems"]],
@@ -162,17 +160,15 @@ class EntryProblemsTest(ProbeCase):
         self._refresh()
         ends = [argv[2:] for argv in asked if "runner" not in argv[1]]
         scheduled = ["--mode", "status", "--format", "json"]
-        self.assertCountEqual(
-            ends, [["status", "--json"], scheduled, scheduled, scheduled]
-        )
+        self.assertCountEqual(ends, [scheduled, scheduled, scheduled])
 
     def test_a_late_probe_keeps_the_problems_with_the_answer(self) -> None:
         self.test_a_scheduled_job_tells_every_problem_with_its_cause()
-        known = self.problems(2)
+        known = self.problems(1)
         self.answers["backup_check"] = _LATE
         self._refresh(_LATER + timedelta(minutes=5))
-        self.assertTrue(self._state()["jobs"][2]["slow"])
-        self.assertEqual(self.problems(2), known)
+        self.assertTrue(self._state()["jobs"][1]["slow"])
+        self.assertEqual(self.problems(1), known)
 
 
 class ReadProblemsTest(unittest.TestCase):

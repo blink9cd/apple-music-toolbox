@@ -2,7 +2,7 @@
 
 Gate a SwiftPM package: a strict build, its tests, and 100% **region** coverage, at the one
 macOS deployment floor the repository configures and in Swift language mode 6. In this
-repository it is what builds the scrobbler's app, and what signs and verifies it.
+repository it is what builds the runner and menubar apps, and what signs and verifies them.
 
 Every `Package.swift` under `--path` is one package, gated in turn through five stages: the
 manifest dump, the coverage-marker scan, the build, the tests, and the coverage measurement.

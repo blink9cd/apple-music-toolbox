@@ -100,6 +100,17 @@ class RepairAndTokenFixTest(unittest.TestCase):
             return subprocess.CompletedProcess(list(argv), 0, stdout="ok\n", stderr="")
 
         host = dataclasses.replace(self.kit.host, run=fake_run)
+        # Non-scheduled target -> no reinstall triggered.
+        res_other = amt_lifecycle.maybe_reapply_schedule(
+            host,
+            self.kit.layout,
+            python=str(self.kit.python),
+            toolbox_root=self.toolbox_root,
+            target="runner",
+            previous=None,
+            updated={},
+        )
+        self.assertFalse(res_other["agent_updated"])
         # No plist installed -> no reinstall triggered.
         out_dir = self.kit.home / "Curation"
         out_dir.mkdir()

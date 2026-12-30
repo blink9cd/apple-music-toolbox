@@ -20,17 +20,6 @@ sys.path[:0] = [str(_HERE), str(_HERE.parent / "src")]
 import _tag_refresh_fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import script_text  # noqa: E402 - import follows the sys.path bootstrap above
 
-#: The scrobbler's script source, which holds its own copy of the handler in Swift.
-_MUSIC_SCRIPTS_SWIFT = (
-    Path(__file__).resolve().parents[2]
-    / "scrobbler"
-    / "app"
-    / "Sources"
-    / "ScrobblerCore"
-    / "MusicScripts.swift"
-)
-#: The line that opens the Swift copy's multi-line string literal.
-_SWIFT_OPENING = 'private static let escapeHandler = """'
 #: The handler, verbatim. The text item passes catch every delimiter AppleScript sees
 #: as a character of its own; the code-point check then catches one fused with a
 #: following mark, which those passes skip, and rewrites the text from its code points.
@@ -85,24 +74,6 @@ on escapedPoints(codePoints)
   return string id (pointStore's outs)
 end escapedPoints
 """
-
-
-def swift_escape_handler() -> str:
-    """The handler text the scrobbler's Swift string literal holds, as Swift reads it.
-
-    The literal's lines run from its opening line to the line holding only its closing
-    delimiter, whose indentation Swift strips from every line; the last line break
-    before the delimiter is the value's own last character, and a line ending in a
-    backslash continues on the next.
-    """
-    lines = _MUSIC_SCRIPTS_SWIFT.read_text(encoding="utf-8").split("\n")
-    start = next(i for i, line in enumerate(lines) if line.strip() == _SWIFT_OPENING)
-    end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == '"""')
-    indent = len(lines[end]) - len(lines[end].lstrip())
-    text = "\n".join(line[indent:] for line in lines[start + 1 : end])
-    # A backslash ending a line is Swift's line continuation: the break is not text.
-    return text.replace("\\\n", "")
-
 
 #: What the scripts write for each character they escape: a percent sign and the
 #: character's two uppercase hex digits. Every other character is kept.
@@ -167,13 +138,10 @@ class UnescapeFieldTest(unittest.TestCase):
 
 
 class HandlerTextTest(unittest.TestCase):
-    """One handler text, held verbatim, and the Swift copy held equal to it."""
+    """One handler text, held verbatim."""
 
     def test_the_handler_is_the_agreed_text(self) -> None:
         self.assertEqual(script_text.ESCAPE_HANDLER, _EXPECTED_HANDLER)
-
-    def test_the_swift_copy_is_the_same_text(self) -> None:
-        self.assertEqual(swift_escape_handler(), script_text.ESCAPE_HANDLER)
 
     def test_the_handler_writes_only_escapes_the_decoder_reads(self) -> None:
         # Each code the slow path spells as code points, and each pass's replacement.

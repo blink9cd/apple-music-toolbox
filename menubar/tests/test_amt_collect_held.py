@@ -90,6 +90,30 @@ class HeldRunnerTest(unittest.TestCase):
         self.assertEqual(held_nl["reasons"], [])
         self.assertEqual(held_nl["unchecked_topics"], [])
 
+    def test_last_state_held_preserves_unchecked_and_unchecked_topics(self) -> None:
+        previous: dict[str, object] = {
+            "format": amt_collect.STATE_FORMAT,
+            "generated_at": "2026-12-13T15:55:00Z",
+            "jobs": [
+                {
+                    "id": "backup_check",
+                    "installed": True,
+                    "verdict": "attention",
+                    "summary": "runner slow",
+                    "answered_at": "2026-12-13T15:55:00Z",
+                    "reasons": ["runner slow"],
+                    "unchecked": True,
+                    "unchecked_topics": ["runner", 9],
+                }
+            ],
+        }
+        held = amt_answers.LastState(previous, amt_collect.STATE_FORMAT).held(
+            "backup_check"
+        )
+        self.assertTrue(held.slow)
+        self.assertTrue(held.unchecked)
+        self.assertEqual(held.unchecked_topics, ("runner",))
+
 
 if __name__ == "__main__":  # pragma: no cover - direct test runner
     unittest.main()

@@ -23,7 +23,10 @@ public struct PosixSpawner: Spawner {
     signal(SIGCHLD, SIG_DFL)
     // Armed before the spawn, so a SIGTERM from here on is forwarded rather than ending
     // the runner with the child still running.
-    guard forwarder.arm(Self.forwarded) else { throw .spawnFailed(ETIMEDOUT) }
+    errno = 0
+    guard forwarder.arm(Self.forwarded) else {
+      throw .spawnFailed(errno != 0 ? errno : EINVAL)
+    }
     var attributes = try Self.childSignalAttributes()
     defer { posix_spawnattr_destroy(&attributes) }
     var pid: pid_t = 0

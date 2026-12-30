@@ -9,7 +9,6 @@ private let testSettings = ToolboxSettings(
   menubarScript: "/opt/toolbox/menubar/menubar.py",
   stateFile: "/var/tmp/amt/state.json",
   statusHTML: "/var/tmp/amt/status.html",
-  scrobblerLog: "/var/tmp/amt/err.log",
   watchPaths: [])
 
 @Test func refreshSwitchAndKickstartCommandsMatchCLIShape() {
@@ -21,22 +20,24 @@ private let testSettings = ToolboxSettings(
         timeoutSeconds: 420))
 
   #expect(
-    ToolboxCommands.switchAgent(testSettings, label: "local.listensmith.scrobbler", on: true)
+    ToolboxCommands.switchAgent(
+      testSettings, label: "local.music-curation-export.daily", on: true)
       == Command(
         executable: "/usr/local/bin/python3",
         arguments: [
           "/opt/toolbox/menubar/menubar.py", "--mode", "switch",
-          "--agent", "local.listensmith.scrobbler", "--state", "on",
+          "--agent", "local.music-curation-export.daily", "--state", "on",
         ],
         timeoutSeconds: agentSwitchLimitSeconds))
 
   #expect(
-    ToolboxCommands.switchAgent(testSettings, label: "local.listensmith.scrobbler", on: false)
+    ToolboxCommands.switchAgent(
+      testSettings, label: "local.music-curation-export.daily", on: false)
       == Command(
         executable: "/usr/local/bin/python3",
         arguments: [
           "/opt/toolbox/menubar/menubar.py", "--mode", "switch",
-          "--agent", "local.listensmith.scrobbler", "--state", "off",
+          "--agent", "local.music-curation-export.daily", "--state", "off",
         ],
         timeoutSeconds: agentSwitchLimitSeconds))
 
@@ -118,30 +119,7 @@ private let testSettings = ToolboxSettings(
   }
 }
 
-@Test func refusedAndConfigCommandsMatchCLIShape() {
-  #expect(
-    ToolboxCommands.refusedList(testSettings)
-      == Command(
-        executable: "/usr/local/bin/python3",
-        arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "refused-list"],
-        timeoutSeconds: 120))
-
-  #expect(
-    ToolboxCommands.refusedRetry(testSettings, entry: "a.json")
-      == Command(
-        executable: "/usr/local/bin/python3",
-        arguments: [
-          "/opt/toolbox/menubar/menubar.py", "--mode", "refused-retry", "--entry=a.json",
-        ],
-        timeoutSeconds: 120))
-
-  #expect(
-    ToolboxCommands.refusedRetry(testSettings, entry: nil)
-      == Command(
-        executable: "/usr/local/bin/python3",
-        arguments: ["/opt/toolbox/menubar/menubar.py", "--mode", "refused-retry", "--all"],
-        timeoutSeconds: 120))
-
+@Test func configCommandsMatchCLIShape() {
   #expect(
     ToolboxCommands.configGet(testSettings, target: .backupCheck)
       == Command(

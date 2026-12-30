@@ -310,14 +310,6 @@ public struct DoctorReport: Decodable, Equatable, Sendable {
 
 /// Pure JSON decoders for every interactive backend response.
 public enum ToolboxDecoders {
-  public static func decodeRefusedList(_ data: Data) throws -> RefusedListResponse {
-    try JSONDecoder().decode(RefusedListResponse.self, from: data)
-  }
-
-  public static func decodeRefusedRetry(_ data: Data) throws -> RefusedRetryResponse {
-    try JSONDecoder().decode(RefusedRetryResponse.self, from: data)
-  }
-
   public static func decodeBackupConfig(_ data: Data) throws -> ConfigEnvelope<BackupCheckConfig> {
     try JSONDecoder().decode(ConfigEnvelope<BackupCheckConfig>.self, from: data)
   }
@@ -332,12 +324,6 @@ public enum ToolboxDecoders {
     _ data: Data
   ) throws -> ConfigEnvelope<PlayCountBaselineConfig> {
     try JSONDecoder().decode(ConfigEnvelope<PlayCountBaselineConfig>.self, from: data)
-  }
-
-  public static func decodeScrobblerConfig(
-    _ data: Data
-  ) throws -> ConfigEnvelope<ScrobblerPortConfig> {
-    try JSONDecoder().decode(ConfigEnvelope<ScrobblerPortConfig>.self, from: data)
   }
 
   public static func decodeConfigSave(_ data: Data) throws -> ConfigSaveResponse {

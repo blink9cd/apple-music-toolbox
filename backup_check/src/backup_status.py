@@ -97,7 +97,7 @@ def _read_recorded(status_path: Path, now: datetime, max_age_days: int) -> _Reco
     zoned = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now
     checked = backup_schedule.parse_timestamp(recorded.checked_at)
     stamp = f"{checked:%Y-%m-%dT%H:%M:%SZ}"
-    old = _age_problem(zoned - checked, stamp, max_age_days)
+    old = _age_problem(max(timedelta(0), zoned - checked), stamp, max_age_days)
     line = recorded.line
     if old:
         line = old[0].text
@@ -159,7 +159,7 @@ def _plain(found: Problem) -> Problem:
 
 
 def report_json(result: StatusResult) -> str:
-    """`result` as one line of JSON, in the shape the scrobbler's `status --json` has."""
+    """`result` as one line of JSON, in the shared `status_report` shape."""
     result = replace(result, problems=tuple(map(_plain, result.problems)))
     made: dict[str, object] = json.loads(status_report.report_json(result.report()))
     if result.exit_code == 0:

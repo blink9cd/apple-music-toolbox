@@ -8,8 +8,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apple-music-toolbox"
-version = "0.7.1"
-description = "Tools for Apple Music on macOS: recently added albums, album stats, tag refresh, library and synced-iPhone audits, curation export, backup checks, a scrobbler and play-count baseline, a signed LaunchAgent runner, and a menu-bar tray"
+version = "0.7.2"
+description = "Tools for Apple Music on macOS: recently added albums, album stats, tag refresh, library and synced-iPhone audits, curation export, backup checks, play-count baseline, a signed LaunchAgent runner, and a menu-bar tray"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 #
@@ -42,12 +42,11 @@ refresh_tags = [
   # track-number and album checks compare.
   "mutagen==1.48.1",
 ]
-# Validation against the scrobbler's copy of the listen contract's draft 2020-12 schemas:
-# the scrobbler's contract tests check records with these, and play_count_baseline, a
-# runtime tool, checks every baseline it writes with them and exits 2 naming this extra
-# when it is absent. Install it to run that tool, pip install ".[contract]". Pinned as
-# the test extra below pins them, with jsonschema's own requirements pinned to what its
-# install resolves.
+# Validation against the local copy of the listen contract's draft 2020-12 schemas
+# under play_count_baseline/contract/: play_count_baseline, a runtime tool, checks every
+# baseline it writes with them and exits 2 naming this extra when it is absent. Install it
+# to run that tool, pip install ".[contract]". Pinned as the test extra below pins them,
+# with jsonschema's own requirements pinned to what its install resolves.
 contract = [
   "jsonschema==4.26.0",
   "referencing==0.37.0",
@@ -63,11 +62,10 @@ contract = [
 # own, before the project itself, would find a self-reference naming a package not yet
 # installed and look it up on the package index.
 # tag_refresh/tests/test_public_pins.py fails when this extra stops listing any
-# `refresh_tags` pin exactly. The jsonschema set validates against the scrobbler's copy
-# of the listen contract's draft 2020-12 schemas, which the scrobbler's contract tests and
-# play_count_baseline's suites both do. It is the `contract` extra's set, repeated here for
-# the same reason the `refresh_tags` pin is, with jsonschema's own requirements pinned to
-# what its install resolves; typing-extensions is what referencing needs below Python
+# `refresh_tags` or `contract` pin exactly. The jsonschema set validates against the local
+# copy of the listen contract's draft 2020-12 schemas under play_count_baseline/contract/.
+# It is the `contract` extra's set, repeated here for the same reason the `refresh_tags`
+# pin is, with jsonschema's own requirements pinned to what its install resolves; typing-extensions is what referencing needs below Python
 # 3.13. Licenses as read when pinned: all MIT but typing-extensions, PSF-2.0. Re-read
 # them, and the versions, on every bump.
 test = [
@@ -138,33 +136,31 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/play_count_baseline/src",
   "$MYPY_CONFIG_FILE_DIR/curation_export/src",
   "$MYPY_CONFIG_FILE_DIR/backup_check/src",
-  # The scrobbler's private src/, which its entry point and its suites put on sys.path.
-  "$MYPY_CONFIG_FILE_DIR/scrobbler/src",
-  # signed_app's front module, which the scrobbler, the runner, and menubar import, and the src/
+  # signed_app's front module, which the runner and menubar import, and the src/
   # it puts on sys.path at runtime where mypy cannot see it: the generic build, sign, and
-  # install steps all three apps' modules call.
+  # install steps both apps' modules call.
   "$MYPY_CONFIG_FILE_DIR/signed_app",
   "$MYPY_CONFIG_FILE_DIR/signed_app/src",
   # inkscape_locate, which signed_app's app_icon imports to find Inkscape.
   "$MYPY_CONFIG_FILE_DIR/inkscape_locate",
-  # signed_app's tests/, whose shared fakes (_app_fixtures) the scrobbler's and the
-  # runner's own fixtures import through a runtime sys.path insert; a run over either
-  # tool's folder alone never type-checks that folder in its batch.
+  # signed_app's tests/, whose shared fakes (_app_fixtures) the runner's and menubar's own
+  # fixtures import through a runtime sys.path insert; a run over either tool's folder
+  # alone never type-checks that folder in its batch.
   "$MYPY_CONFIG_FILE_DIR/signed_app/tests",
   # The runner's private src/, which runner.py and its suites put on sys.path, and its
   # grant probe's folder, which runner.py adds the same way so the install code can
   # import the probe's outcome names.
   "$MYPY_CONFIG_FILE_DIR/runner/src",
   "$MYPY_CONFIG_FILE_DIR/runner/grant_probe",
-  # launchd_agent, which installs the scrobbler's launch agent, and the libraries it
+  # launchd_agent, which installs the toolbox's launch agents, and the libraries it
   # puts on sys.path; os_schedule_gen puts its own src/ there too.
   "$MYPY_CONFIG_FILE_DIR/launchd_agent",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
   "$MYPY_CONFIG_FILE_DIR/atomic_write",
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen",
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
-  # swift_gate's private src/, whose signing reader and redaction the scrobbler's build
-  # reuses, and the two libraries its modules put on sys.path.
+  # swift_gate's private src/, whose signing reader and redaction the app builds reuse,
+  # and the two libraries its modules put on sys.path.
   "$MYPY_CONFIG_FILE_DIR/swift_gate/src",
   "$MYPY_CONFIG_FILE_DIR/pyproject_config",
   "$MYPY_CONFIG_FILE_DIR/pyproject_config/src",
@@ -185,23 +181,20 @@ mypy_path = [
 ]
 
 [[tool.mypy.overrides]]
-# jsonschema ships no py.typed marker. The scrobbler's contract-copy test confines it to
-# one small helper that returns plain strings, so no Any escapes into its callers.
+# jsonschema ships no py.typed marker. play_count_baseline confines it to one small helper
+# that returns plain strings, so no Any escapes into its callers.
 module = ["jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
-# The scrobbler's, the runner's, and menubar's Swift packages are gated by swift_gate, which ships
-# here: run python swift_gate/swift_gate.py --path scrobbler/app, --path runner/app, or
-# --path menubar/app on macOS. It reads this table from the nearest pyproject.toml.
+# The runner's and menubar's Swift packages are gated by swift_gate, which ships here:
+# run python swift_gate/swift_gate.py --path runner/app or --path menubar/app on macOS.
+# It reads this table from the nearest pyproject.toml.
 [tool.swift_gate]
 # The one macOS deployment floor the package declares, exactly.
 macos_floor = "14"
-# The real-host seams: the live Music.app layer and the executable. They are kept free of
-# logic a test could reach, and proven by the operator's live smoke test instead, so they
+# The real-host seams: proven by live smoke tests and the installed apps instead, so they
 # stay out of the region-coverage bar. Relative to this file's directory.
 exclude = [
-  "scrobbler/app/Sources/ScrobblerLive",
-  "scrobbler/app/Sources/scrobbler",
   # The runner's live spawner, signal forwarder and self-check, and its executable: the
   # same two seams, proven by its RUNNER_LIVE suite and the installed app instead.
   "runner/app/Sources/RunnerLive",
@@ -257,16 +250,10 @@ exclude = ["NOTICE"]
 # read-only run against the running Music.app, into a temporary folder; unset, it skips.
 # BACKUP_CHECK_LIVE=1 runs backup_check's live read-only tmutil check against a fresh
 # temporary directory with --max-backup-age-days 0; unset, it skips.
-# SCROBBLER_LIVE=1 enables the
-# scrobbler's live Swift smoke test against the running Music.app; unset, it is disabled.
-# It is read by the Swift package under scrobbler/app/, which the test scans as well.
-# SCROBBLER_REGOLD=1 makes the scrobbler's Swift golden tests write their files under
-# scrobbler/contract_built/ and scrobbler/status_built/ instead of comparing against
-# them, so those tests then cannot fail. RUNNER_LIVE=1 enables the runner's live Swift
-# spawn tests under runner/app/, which start /usr/bin/true and /bin/sh only; unset, they
-# are disabled. LAUNCHD_AGENT_LIVE=1 runs launchd_agent's one
-# live test, which installs and removes a throwaway agent in the real launchd; unset, it
-# skips.
+# RUNNER_LIVE=1 enables the runner's live Swift spawn tests under runner/app/, which start
+# /usr/bin/true, /bin/sh, and /usr/bin/python3 only; unset, they are disabled. LAUNCHD_AGENT_LIVE=1 runs
+# launchd_agent's one live test, which installs and removes a throwaway agent in the real
+# launchd; unset, it skips.
 [tool.gate_cache]
 env = [
   "APPLE_MUSIC_TOOLBOX_OFFLINE",
@@ -276,8 +263,6 @@ env = [
   "PLAY_COUNT_BASELINE_LIVE",
   "CURATION_EXPORT_LIVE",
   "BACKUP_CHECK_LIVE",
-  "SCROBBLER_LIVE",
-  "SCROBBLER_REGOLD",
   "RUNNER_LIVE",
   "PATH",
   "LAUNCHD_AGENT_LIVE",

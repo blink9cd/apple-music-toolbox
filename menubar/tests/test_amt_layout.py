@@ -34,7 +34,6 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(
             amt_layout.job_labels(layout),
             (
-                "local.listensmith.scrobbler",
                 "local.music-curation-export.daily",
                 "local.music-backup-check.daily",
                 "local.music-play-count-baseline.daily",
@@ -52,18 +51,18 @@ class LayoutTest(unittest.TestCase):
 
     def test_invalid_extra_label_with_slash_raises_layout_error(self) -> None:
         raw = json.loads(amt_layout.LAYOUT_FILE.read_text(encoding="utf-8"))
-        raw["scrobbler_label"] = "bad/label"
+        raw["curation_label"] = "bad/label"
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "layout.json"
             bad.write_text(json.dumps(raw), encoding="utf-8", newline="\n")
-            with self.assertRaisesRegex(mk_layout.LayoutError, "scrobbler_label"):
+            with self.assertRaisesRegex(mk_layout.LayoutError, "curation_label"):
                 amt_layout.load_layout(bad)
 
     def test_sibling_tool_resolves_script_under_project_root(self) -> None:
         root = Path("/example/apple_music_toolbox")
         self.assertEqual(
-            amt_layout.sibling_tool(root, "scrobbler", "scrobbler.py"),
-            root / "scrobbler" / "scrobbler.py",
+            amt_layout.sibling_tool(root, "backup_check", "backup_check.py"),
+            root / "backup_check" / "backup_check.py",
         )
 
     def test_runner_icon_paths_resolve_both_svgs(self) -> None:

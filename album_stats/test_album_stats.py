@@ -218,7 +218,8 @@ class AlbumFactsTest(unittest.TestCase):
     def test_the_timeout_reaches_the_seam(self) -> None:
         run, seen = _recording_runner("1\t1\t1999")
         album_facts(artist="A", album="B", run=run, timeout=12.5)
-        self.assertEqual(seen, [12.5, 12.5])
+        self.assertEqual(seen[0], 5.0)
+        self.assertTrue(0.0 < seen[1] <= 12.5)
 
 
 class QueryShapeTest(unittest.TestCase):
@@ -373,7 +374,8 @@ class CommandLineTest(unittest.TestCase):
             album_stats.main(
                 ["--artist", "A", "--album", "B", "--timeout", "7.5"], run=run
             )
-        self.assertEqual(seen, [7.5, 7.5])
+        self.assertEqual(seen[0], 5.0)
+        self.assertTrue(0.0 < seen[1] <= 7.5)
 
     def test_a_timeout_below_one_second_is_still_a_valid_timeout(self) -> None:
         # The floor is "positive", not "at least one": a fast library can be asked
@@ -387,7 +389,8 @@ class CommandLineTest(unittest.TestCase):
                 ["--artist", "A", "--album", "B", "--timeout", "0.5"], run=run
             )
         self.assertEqual(code, 0)
-        self.assertEqual(seen, [0.5, 0.5])
+        self.assertEqual(seen[0], 0.5)
+        self.assertTrue(0.0 < seen[1] <= 0.5)
 
     def test_a_timeout_that_cannot_bound_a_query_is_a_usage_error(self) -> None:
         # `bounded_run` expires a zero or negative timeout instantly, so without a

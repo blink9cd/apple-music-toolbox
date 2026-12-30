@@ -87,8 +87,20 @@ def command_argv(
     """The argv running *command* with *args*; raises `ForbiddenCommand` for a write."""
     if command not in ALLOWED_COMMANDS:
         raise ForbiddenCommand(f"afcclient command {command!r} is not a read")
-    if command == "get" and _FORBIDDEN_FLAGS.intersection(args):
-        raise ForbiddenCommand("afcclient get may not overwrite or recurse")
+    if command == "get" and (
+        _FORBIDDEN_FLAGS.intersection(args) or any(arg.startswith("-") for arg in args)
+    ):
+        raise ForbiddenCommand(
+            "afcclient get may not overwrite, recurse, or take options"
+        )
+    if udid is not None and (
+        not udid
+        or udid.startswith("-")
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in udid)
+    ):
+        raise ValueError(
+            "udid must not be empty, start with '-', or hold control chars"
+        )
     device = [] if udid is None else ["-u", udid]
     return [binary, *device, "--", command, *args]
 
@@ -132,17 +144,20 @@ class Afc:
             raise Unreachable(
                 f"afcclient {command} did not answer within {timeout:g} s"
             ) from None
-        except OSError as error:
-            raise Unreachable(
-                f"cannot run {self.binary}: {error.strerror or error}"
-            ) from None
+        except (OSError, ValueError) as error:
+            detail = (
+                error.strerror
+                if isinstance(error, OSError) and error.strerror
+                else error
+            )
+            raise Unreachable(f"cannot run {self.binary}: {detail}") from None
         if result.returncode != 0:
             said = (result.stderr or "").strip().splitlines()
             detail = said[0] if said else "no message"
             raise Unreachable(
                 f"afcclient {command}: exit {result.returncode}: {detail}"
             )
-        if DISCONNECTED_LINE in result.stdout.splitlines():
+        if DISCONNECTED_LINE in re.split(r"[\r\n]+", result.stdout):
             raise Unreachable(f"afcclient {command}: the phone was disconnected")
         line = _error_line(result.stdout)
         if line is not None:

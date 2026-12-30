@@ -35,7 +35,6 @@ from app_host import Host
 #: Allowlisted components that the GUI may install, reinstall, or uninstall.
 LIFECYCLE_TARGETS: Final = (
     "runner",
-    "scrobbler",
     "curation_export",
     "backup_check",
     "play_count_baseline",
@@ -44,7 +43,7 @@ LIFECYCLE_TARGETS: Final = (
 #: Allowlisted lifecycle actions for `--mode manage-component`.
 LIFECYCLE_ACTIONS: Final = ("install", "reinstall", "uninstall", "retire-legacy")
 #: Components that may have a legacy bundle in their data directory.
-_LEGACY_TARGETS: Final = frozenset({"runner", "scrobbler", "menubar"})
+_LEGACY_TARGETS: Final = frozenset({"runner", "menubar"})
 #: Scheduled jobs managed with `--mode install|uninstall`.
 _SCHEDULED_TARGETS: Final = ("curation_export", "backup_check", "play_count_baseline")
 #: Bound for interactive install/uninstall runs (5 minutes).
@@ -52,7 +51,7 @@ LIFECYCLE_TIMEOUT_S: Final = 300.0
 #: Byte cap for reading sibling layout JSON files or LaunchAgent plists.
 _LAYOUT_MAX_BYTES: Final = 64 * 1024
 _PLIST_MAX_BYTES: Final = 1024 * 1024
-#: Home-relative path parts to the scrobbler write token (metadata/fchmod only).
+#: Home-relative path parts to the listensmith write token (metadata/fchmod only).
 _TOKEN_REL: Final = (".config", "listensmith", "token")
 #: Maximum characters retained in stdout/stderr snippets.
 _OUTPUT_LIMIT: Final = 16_384
@@ -236,7 +235,7 @@ def _component_legacy_info(
 def _retire_legacy(
     host: Host, layout: mk_layout.Layout, toolbox_root: Path, component: str
 ) -> dict[str, object]:
-    """Retire an unused legacy app bundle copy for `runner`, `scrobbler`, or `menubar`."""
+    """Retire an unused legacy app bundle copy for `runner` or `menubar`."""
     if component not in _LEGACY_TARGETS:
         raise LifecycleError(f"retire-legacy is not supported for {component}")
     legacy, bundle_id, agents_dir = _component_legacy_info(
@@ -299,7 +298,7 @@ def manage_component(
             exit_code=code,
             summary=f"menubar {action} completed" if ok else f"menubar {action} failed",
         )
-    if component in ("runner", "scrobbler"):
+    if component == "runner":
         verb = "uninstall" if action == "uninstall" else "install"
         script = amt_layout.sibling_tool(toolbox_root, component, f"{component}.py")
         return _run_argv(
@@ -332,23 +331,19 @@ def repair_settings(
     except app_bundle.Refused as error:
         raise LifecycleError(str(error)) from error
     settings_file = layout.paths(host.home).settings_file
-    if settings_file.is_symlink():
-        raise LifecycleError(f"refusing to overwrite symlinked {settings_file}")
     try:
+        if amt_config.is_link_like_path(settings_file):
+            raise LifecycleError(f"refusing to overwrite symlinked {settings_file}")
         amt_config.ensure_private_dir(settings_file.parent)
+        doc = amt_install.build_settings(host, layout, python, host.script.resolve())
+        text = amt_install.document_bytes(doc).decode("utf-8")
+        atomic_write.replace_text(settings_file, text, mode=0o600)
+        raw = atomic_write.read_bytes_nofollow(settings_file, max_bytes=64 * 1024).data
     except (OSError, app_bundle.Refused) as error:
-        raise LifecycleError(f"cannot prepare settings directory: {error}") from error
-    document = amt_install.build_settings(host, layout, python, host.script.resolve())
-    atomic_write.replace_text(
-        settings_file,
-        amt_install.document_bytes(document).decode("utf-8"),
-        mode=0o600,
-    )
-    raw = atomic_write.read_bytes_nofollow(settings_file, max_bytes=64 * 1024).data
+        raise LifecycleError(f"cannot repair settings.json: {error}") from error
     try:
         repaired_doc = json.loads(raw.decode("utf-8"))
     except ValueError as error:
-        # UnicodeDecodeError is a ValueError subclass.
         raise LifecycleError(f"repaired settings.json unreadable: {error}") from error
     if (
         not isinstance(repaired_doc, dict)
@@ -473,7 +468,7 @@ def maybe_reapply_schedule(
     plist = (
         layout.paths(host.home).launch_agents_dir / f"{layout.extras[label_key]}.plist"
     )
-    if not plist.is_file():
+    if not amt_config.is_real_file(plist):
         return {"agent_updated": False, "agent_error": None}
     schedule_changed = previous is None or (
         previous.get("hour") != updated.get("hour")

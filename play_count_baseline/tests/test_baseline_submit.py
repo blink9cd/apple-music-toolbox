@@ -237,6 +237,7 @@ class SubmitUnitTest(unittest.TestCase):
                     now=lambda: 1793100505.0,
                 )
                 self.assertIsNotNone(res.error)
+                self.assertTrue(res.rejected)
                 assert res.error is not None
                 self.assertFalse(res.submitted)
                 self.assertFalse(res.queued)
@@ -478,6 +479,18 @@ class CliSubmitTest(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertNotIn(_FAKE_TOKEN, err)
         self.assertNotIn(bf.INVENTED_TRACK.name, err)
+
+    def test_cli_submit_4xx_exits_1(self) -> None:
+        def reject_post(
+            url: str, headers: Mapping[str, str], body: bytes, timeout: float
+        ) -> tuple[int, str]:
+            return 401, f"unauthorized {_FAKE_TOKEN}"
+
+        music = bf.FakeMusic(tracks=[bf.INVENTED_TRACK])
+        code, _out, err = self._run(music, ["--submit"], post=reject_post)
+        self.assertEqual(code, 1)
+        self.assertIn("HTTP 401", err)
+        self.assertNotIn(_FAKE_TOKEN, err)
 
 
 if __name__ == "__main__":

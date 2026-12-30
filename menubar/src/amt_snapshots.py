@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import atomic_write
-from amt_scrobbler_entry import unix_to_iso
+from amt_answers import unix_to_iso
 
 #: Default byte cap for small status/config JSON documents.
 MAX_JSON_BYTES: Final = 64 * 1024
@@ -71,7 +71,7 @@ def scan_curation_snapshots(
         return info, None
     latest_date, latest_entry = matches[0]
     info["latest_date"] = latest_date.isoformat()
-    info["latest_age_days"] = (now.date() - latest_date).days
+    info["latest_age_days"] = max(0, (now.date() - latest_date).days)
     latest_doc = read_json_dict(Path(latest_entry.path), max_bytes=_MAX_SNAPSHOT_BYTES)
     last_activity = f"{latest_date.isoformat()}T00:00:00Z"
     if latest_doc is not None:

@@ -13,7 +13,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -49,6 +49,10 @@ _SNAPSHOT_PATTERN = re.compile(
 
 class StoreError(Exception):
     """Raised when a snapshot target is refused, cannot be written, or fails validation."""
+
+
+class ReadBackError(StoreError):
+    """Raised when a written snapshot cannot be read back or fails validation."""
 
 
 class SnapshotInfo(NamedTuple):
@@ -117,7 +121,7 @@ def _read_back_nofollow(path: Path) -> bytes:
     try:
         return atomic_write.read_bytes_nofollow(path, max_bytes=SNAPSHOT_MAX_BYTES).data
     except OSError as error:
-        raise StoreError(
+        raise ReadBackError(
             f"cannot read back snapshot {path}: {error.strerror or error}"
         ) from error
 
@@ -126,15 +130,21 @@ def _verify_written(path: Path) -> None:
     """Read *path* back with ``O_NOFOLLOW`` and confirm it passes v1 snapshot validation."""
     raw = _read_back_nofollow(path)
     if not validate_snapshot_bytes(raw):
-        raise StoreError(f"snapshot failed read-back validation: {path}")
+        raise ReadBackError(f"snapshot failed read-back validation: {path}")
 
 
-def write_single_file(target: Path, document: Mapping[str, object]) -> None:
+def write_single_file(
+    target: Path,
+    document: Mapping[str, object],
+    *,
+    notice: Callable[[str], None] | None = None,
+) -> None:
     """Write *document* to a new file at *target* without clobbering any existing entry.
 
     Refuses existing files, dangling symlinks, missing parent directories, directories,
     and any path inside a git working tree. Validates the published file by reading it
-    back with ``O_NOFOLLOW``.
+    back with ``O_NOFOLLOW``. When *notice* is provided, reports any leftover staging
+    file through it instead of writing directly to ``sys.stderr``.
     """
     reason = report_file.refusal(target)
     if reason is not None:
@@ -143,12 +153,17 @@ def write_single_file(target: Path, document: Mapping[str, object]) -> None:
         raise StoreError(f"target already exists: {target}")
     payload = _encode_document(document)
     try:
-        report_file.write_new(target, payload)
+        leftover = report_file.write_new(target, payload)
     except OSError as error:
         raise StoreError(
             f"cannot write snapshot {target}: {error.strerror or error}"
         ) from error
-    _verify_written(target)
+    if leftover is not None and notice is not None:
+        notice(f"snapshot was written; remove its staging file {leftover}")
+    try:
+        _verify_written(target)
+    except KeyboardInterrupt:
+        raise report_file.InterruptedAfterPublish from None
 
 
 def _prune_oldest(output_dir: Path, keep: int) -> tuple[Path, ...]:
@@ -205,7 +220,10 @@ def write_dated_snapshot(
         raise StoreError(
             f"cannot write snapshot {target}: {error.strerror or error}"
         ) from error
-    _verify_written(target)
+    try:
+        _verify_written(target)
+    except KeyboardInterrupt:
+        raise report_file.InterruptedAfterPublish from None
     pruned = _prune_oldest(output_dir, keep) if keep > 0 else ()
     return target, pruned
 

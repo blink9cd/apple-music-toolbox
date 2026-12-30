@@ -34,25 +34,8 @@ PYTHON_KEY: Final = "python"
 #: Files written inside the tray's data directory.
 STATE_FILE_NAME: Final = "state.json"
 STATUS_HTML_NAME: Final = "status.html"
-#: Home-relative path parts to the scrobbler's error log.
-SCROBBLER_LOG_PARTS: Final = (
-    "Library",
-    "Application Support",
-    "listensmith",
-    "scrobbler",
-    "logs",
-    "err.log",
-)
 #: Home-relative path parts to upstream files watched by the tray app.
 _WATCH_PATH_PARTS: Final = (
-    (
-        "Library",
-        "Application Support",
-        "listensmith",
-        "scrobbler",
-        "state",
-        "status.json",
-    ),
     (
         "Library",
         "Application Support",
@@ -98,7 +81,6 @@ def build_settings(
         MENUBAR_SCRIPT_KEY: str(entry_script),
         "state_file": str(paths.data_dir / STATE_FILE_NAME),
         "status_html": str(paths.data_dir / STATUS_HTML_NAME),
-        "scrobbler_log": str(host.home.joinpath(*SCROBBLER_LOG_PARTS)),
         "watch_paths": [str(host.home.joinpath(*parts)) for parts in _WATCH_PATH_PARTS],
     }
 
@@ -116,6 +98,10 @@ def install(
 ) -> int:  # pragma: only-on posix
     """Install the app, format-1 settings, and agent; return 0 once confirmed running."""
     refuse_linked_worktree(host)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in python):
+        raise Refused(
+            "the interpreter path must not contain control characters; run install with a clean path"
+        )
     if not Path(python).is_absolute():
         raise Refused(
             f"the interpreter {python} is not an absolute path; run install with one"

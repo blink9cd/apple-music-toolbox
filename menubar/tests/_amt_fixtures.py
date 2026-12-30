@@ -82,15 +82,6 @@ class Kit(mkfx.Kit):
                 "menubar_script": str(self.host.script.resolve()),
                 "state_file": str(self.paths.data_dir / "state.json"),
                 "status_html": str(self.paths.data_dir / "status.html"),
-                "scrobbler_log": str(
-                    self.home
-                    / "Library"
-                    / "Application Support"
-                    / "listensmith"
-                    / "scrobbler"
-                    / "logs"
-                    / "err.log"
-                ),
                 "watch_paths": [],
             }
         )

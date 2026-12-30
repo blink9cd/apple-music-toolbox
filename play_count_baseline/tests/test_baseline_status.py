@@ -332,32 +332,64 @@ class BaselineStatusTest(unittest.TestCase):
         self.assertIn("pending", res_file.unchecked)
         pending.unlink()
 
-        # 2) pending.lstat() raises OSError.
-        real_lstat = Path.lstat
-
-        def denied_lstat(path_self: Path) -> object:
-            if path_self == pending:
-                raise PermissionError("access denied")
-            return real_lstat(path_self)
-
-        with mock.patch.object(Path, "lstat", denied_lstat):
+        # 2) open_pending_session raises PendingDirError.
+        with mock.patch.object(
+            status_mod.baseline_pending,
+            "open_pending_session",
+            side_effect=status_mod.baseline_pending.PendingDirError("access denied"),
+        ):
             res_lstat = self._check()
         self.assertEqual(res_lstat.exit_code, 2)
         self.assertIn("pending", res_lstat.unchecked)
 
-        # 3) pending.glob() raises OSError.
+        # 3) list_json_names raises OSError.
         pending.mkdir()
-        real_glob = Path.glob
-
-        def denied_glob(path_self: Path, pattern: str) -> object:
-            if path_self == pending:
-                raise PermissionError("cannot read dir")
-            return real_glob(path_self, pattern)
-
-        with mock.patch.object(Path, "glob", denied_glob):
+        with mock.patch.object(
+            status_mod.baseline_pending.PendingSession,
+            "list_json_names",
+            side_effect=PermissionError("cannot read dir"),
+        ):
             res_glob = self._check()
         self.assertEqual(res_glob.exit_code, 2)
         self.assertIn("pending", res_glob.unchecked)
+
+    def test_status_handles_huge_last_success_at_without_overflow(self) -> None:
+        self._write_state(10**400)
+        res = self._check()
+        self.assertEqual(res.exit_code, 1)
+        self.assertEqual(
+            self._check_json()["reasons"][0]["cause"],
+            "snapshot: state file is invalid",
+        )
+
+    def test_status_handles_permission_error_on_state_file(self) -> None:
+        state_path = self.state_dir / "state.json"
+        real_exists = Path.exists
+        real_read = status_mod.atomic_write.read_bytes_nofollow
+
+        def deny_state_exists(path_self: Path) -> bool:
+            if path_self == state_path:
+                raise PermissionError("access denied")
+            return real_exists(path_self)
+
+        def deny_state_read(path: Path, *, max_bytes: int) -> object:
+            if path == state_path:
+                raise PermissionError("access denied")
+            return real_read(path, max_bytes=max_bytes)
+
+        with (
+            mock.patch.object(Path, "exists", deny_state_exists),
+            mock.patch.object(
+                status_mod.atomic_write,
+                "read_bytes_nofollow",
+                side_effect=deny_state_read,
+            ),
+        ):
+            res = self._check()
+        self.assertEqual(res.exit_code, 1)
+        (problem,) = res.problems
+        self.assertEqual(problem.topic, "snapshot")
+        self.assertEqual(problem.cause, "snapshot: state file is unreadable or invalid")
 
 
 if __name__ == "__main__":  # pragma: no cover - direct test runner

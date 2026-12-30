@@ -48,6 +48,7 @@ import datetime as dt
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -88,6 +89,7 @@ IS_RUNNING_SCRIPT = 'application "Music" is running'
 # headroom for a larger library or a slower run; this is a hand-run tool, not a
 # page-load path, so a generous timeout costs nothing a caller would notice.
 _MUSIC_TIMEOUT_SECONDS = 60.0
+_PROBE_TIMEOUT_SECONDS = 5.0
 
 # How far back Music.app is asked to look for a "date added". Wide enough that a
 # refresh after a normal gap still sees the newest addition. Nothing added within the
@@ -210,10 +212,14 @@ _MUSIC_SCRIPT = (
 tell application "Music"
     set cutoff to (current date) - ({_MUSIC_LOOKBACK_DAYS} * days)
     set recentTracks to (every track of library playlist 1 whose date added > cutoff)
-    set output to ""
+    set outputRows to {{}}
     repeat with t in recentTracks
-        set output to output & ((date added of t) as «class isot» as string) & tab & (my escapedText(album artist of t)) & tab & (my escapedText(album of t)) & linefeed
+        set end of outputRows to ((date added of t) as «class isot» as string) & tab & (my escapedText(album artist of t)) & tab & (my escapedText(album of t))
     end repeat
+    set savedDelimiters to AppleScript's text item delimiters
+    set AppleScript's text item delimiters to linefeed
+    set output to outputRows as text
+    set AppleScript's text item delimiters to savedDelimiters
     return output
 end tell"""
 )
@@ -334,6 +340,8 @@ def _rank_albums(text: str, count: int, *, today: dt.date) -> list[AlbumRef]:
                 added_at,
                 AlbumRef(artist=artist, album=album, added=added),
             )
+    if count <= 0:
+        return []
     ranked = sorted(newest_per_album.values(), key=lambda pair: pair[0], reverse=True)
     return [ref for _, ref in ranked[:count]]
 
@@ -382,14 +390,18 @@ def newest_albums_from_music(
         reference_day = dt.date.today()
     else:
         reference_day = today
-    if not _music_is_running(run, timeout):
+    deadline = time.monotonic() + timeout
+    if not _music_is_running(run, min(timeout, _PROBE_TIMEOUT_SECONDS)):
+        return []
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         return []
     # ValueError alongside the two obvious classes: `subprocess.Popen` raises it, not
     # OSError, for an argv element holding a NUL. Nothing built here carries one, but
     # the contract is "never raises", and a seam that can be handed a name from
     # anywhere must hold it for the one refusal the seam itself makes.
     try:
-        result = run([OSASCRIPT, "-e", _MUSIC_SCRIPT], timeout)
+        result = run([OSASCRIPT, "-e", _MUSIC_SCRIPT], remaining)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     if result.returncode != 0:

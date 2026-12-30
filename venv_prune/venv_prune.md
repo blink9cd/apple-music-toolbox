@@ -96,9 +96,9 @@ dirnames[:] = [
 A directory is judged by what it contains, not what it is called:
 
 ```text
-.tools-venv/pyvenv.cfg       present  -> is_virtualenv(".tools-venv")      == True
-venv/pyvenv.cfg              present  -> is_virtualenv("venv")             == True
-scrobbler/                   no marker-> is_virtualenv("scrobbler")        == False
+.tools-venv/pyvenv.cfg       present   -> is_virtualenv(".tools-venv")      == True
+venv/pyvenv.cfg              present   -> is_virtualenv("venv")             == True
+runner/                      no marker -> is_virtualenv("runner")           == False
 ```
 
 ## Testing venv_prune itself

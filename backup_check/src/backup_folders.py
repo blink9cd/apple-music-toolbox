@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import atomic_write
 import backup_problems as bp
 import backup_scan
 import backup_tm
@@ -54,13 +55,15 @@ def check_roots(
     missing: list[str] = []
     for folder in paths:
         try:
-            mode = lstat(folder).st_mode
+            info = lstat(folder)
         except OSError:
             missing.append(backup_scan.path_id(folder))
             continue
-        if stat.S_ISLNK(mode):
+        if atomic_write.is_link_like(
+            info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+        ):
             linked.append(backup_scan.path_id(folder))
-        elif not stat.S_ISDIR(mode):
+        elif not stat.S_ISDIR(info.st_mode):
             missing.append(backup_scan.path_id(folder))
     for topic, ids, fault in (
         (bp.LINKED, linked, "is a symbolic link"),

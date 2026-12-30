@@ -21,7 +21,7 @@ settings.load_profile("amt_status_html_ci")
 
 
 def _sample_state() -> dict[str, object]:
-    """Return a rich representative state dict with all four jobs installed."""
+    """Return a rich representative state dict with all three jobs installed."""
     return {
         "format": 1,
         "generated_at": "2026-12-13T16:00:00Z",
@@ -32,40 +32,6 @@ def _sample_state() -> dict[str, object]:
             "app_path": "~/Applications/Apple Music Toolbox Runner.app",
         },
         "jobs": [
-            {
-                "id": "scrobbler",
-                "title": "Scrobbler",
-                "label": "local.listensmith.scrobbler",
-                "kind": "daemon",
-                "installed": True,
-                "verdict": "healthy",
-                "summary": "Healthy: playing, queue empty",
-                "reasons": [],
-                "last_activity_at": "2026-12-13T15:59:45Z",
-                "schedule": None,
-                "log_path": "~/Library/Application Support/listensmith/scrobbler/logs/err.log",
-                "details": {
-                    "music_running": True,
-                    "playing": True,
-                    "heartbeat_at": "2026-12-13T15:59:45Z",
-                    "started_at": "2026-12-13T08:00:00Z",
-                    "queue_backlog": 0,
-                    "oldest_queued_at": None,
-                    "refused_count": 0,
-                    "unrecordable_count": 0,
-                    "last_queued_at": "2026-12-13T15:50:00Z",
-                    "last_sent_at": "2026-12-13T15:50:05Z",
-                    "last_send_error": None,
-                    "automation_denied": False,
-                    "automation_asked_at": None,
-                    "now_playing": {
-                        "artist_name": "Example Artist",
-                        "track_name": "Example Track",
-                        "release_name": "Example Album",
-                    },
-                    "rows": [["agent", "loaded"], ["backlog", "0"]],
-                },
-            },
             {
                 "id": "curation_export",
                 "title": "Curation Export",
@@ -143,15 +109,15 @@ def _sample_state() -> dict[str, object]:
 class StatusHtmlTest(unittest.TestCase):
     """Verify `render_html` structure, CSP, tabs, badges, and empty states."""
 
-    def test_renders_csp_five_tabs_svg_mark_and_badges(self) -> None:
+    def test_renders_csp_four_tabs_svg_mark_and_badges(self) -> None:
         html = amt_status_html.render_html(_sample_state())
         self.assertIn("default-src 'none'", html)
         self.assertIn("style-src 'sha256-", html)
         self.assertIn('<svg class="mark"', html)
-        for key in ("overview", "scrobbler", "curation", "backup", "baseline"):
+        for key in ("overview", "curation", "backup", "baseline"):
             self.assertIn(f'id="t-{key}"', html)
             self.assertIn(f'id="p-{key}"', html)
-        self.assertIn("Example Artist", html)
+        self.assertNotIn('id="t-scrobbler"', html)
         self.assertIn("music-curation-2026-12-13.json", html)
         self.assertIn("1 offloaded file detected", html)
         self.assertIn("Play Count Baseline", html)
@@ -168,20 +134,6 @@ class StatusHtmlTest(unittest.TestCase):
                 "app_path": "~/Applications/Apple Music Toolbox Runner.app",
             },
             "jobs": [
-                {
-                    "id": "scrobbler",
-                    "title": "Scrobbler",
-                    "label": "local.listensmith.scrobbler",
-                    "kind": "daemon",
-                    "installed": False,
-                    "verdict": "not_installed",
-                    "summary": "Not installed",
-                    "reasons": [],
-                    "last_activity_at": None,
-                    "schedule": None,
-                    "log_path": None,
-                    "details": {},
-                },
                 {
                     "id": "curation_export",
                     "title": "Curation Export",
@@ -228,7 +180,6 @@ class StatusHtmlTest(unittest.TestCase):
         }
         html = amt_status_html.render_html(state)
         self.assertIn("Not Installed", html)
-        self.assertIn("Scrobbler is not installed.", html)
         self.assertIn("Curation Export is not installed.", html)
         self.assertIn("Backup Check is not installed.", html)
         self.assertIn("Play Count Baseline is not installed.", html)
@@ -244,36 +195,27 @@ class StatusHtmlTest(unittest.TestCase):
         jobs = state["jobs"]
         assert isinstance(jobs, list)
         jobs[0]["verdict"] = "error"
-        jobs[0]["reasons"] = ["Heartbeat stale"]
-        jobs[0]["details"]["automation_denied"] = True
+        jobs[0]["reasons"] = ["Output folder missing"]
         html = amt_status_html.render_html(state)
         self.assertIn("Error", html)
-        self.assertIn("Heartbeat stale", html)
-        self.assertIn("Denied", html)
+        self.assertIn("Output folder missing", html)
 
-    def test_renders_all_healthy_and_automation_waiting(self) -> None:
+    def test_renders_all_healthy(self) -> None:
         state = _sample_state()
         jobs = state["jobs"]
         assert isinstance(jobs, list)
-        jobs[0]["details"]["automation_asked_at"] = "2026-12-13T15:59:30Z"
-        jobs[0]["details"]["now_playing"] = None
-        jobs[0]["details"]["playing"] = False
-        jobs[0]["details"]["music_running"] = None
-        jobs[0]["details"]["queue_backlog"] = None
-        jobs[0]["details"]["rows"] = []
-        jobs[1]["details"]["recent_snapshots"] = []
-        jobs[2]["verdict"] = "healthy"
-        jobs[2]["reasons"] = []
+        jobs[0]["details"]["recent_snapshots"] = []
+        jobs[1]["verdict"] = "healthy"
+        jobs[1]["reasons"] = []
         html = amt_status_html.render_html(state)
         self.assertIn("All Healthy", html)
-        self.assertIn("Waiting since 2026-12-13T15:59:30Z", html)
 
     def _with_backup(self, **fields: object) -> str:
         """The page when Backup Check, the one job with a problem, has `fields`."""
         state = _sample_state()
         jobs = state["jobs"]
         assert isinstance(jobs, list)
-        jobs[2].update(fields)
+        jobs[1].update(fields)
         return amt_status_html.render_html(state)
 
     def test_a_slow_job_shows_its_last_answer_and_when_it_came(self) -> None:
@@ -313,26 +255,12 @@ class StatusHtmlTest(unittest.TestCase):
         self.assertIn("<!doctype html>", html)
         self.assertIn("Apple Music Toolbox", html)
 
-    def test_automation_text_requires_explicit_false_for_granted(self) -> None:
-        self.assertEqual(amt_status_html._automation_text({}), amt_status_html.kit.DASH)
-        self.assertEqual(
-            amt_status_html._automation_text({"automation_denied": None}),
-            amt_status_html.kit.DASH,
-        )
-        self.assertEqual(
-            amt_status_html._automation_text({"automation_denied": False}),
-            "Granted",
-        )
-
     @given(
         summary=st.text(max_size=80),
         reason=st.text(max_size=80),
-        track=st.text(max_size=80),
         path=st.text(max_size=80),
     )
-    def test_fuzz_render_html(
-        self, summary: str, reason: str, track: str, path: str
-    ) -> None:
+    def test_fuzz_render_html(self, summary: str, reason: str, path: str) -> None:
         """Arbitrary strings never inject unescaped tags or break the style block."""
         state = _sample_state()
         state["runner"] = {
@@ -343,17 +271,10 @@ class StatusHtmlTest(unittest.TestCase):
         }
         jobs = state["jobs"]
         assert isinstance(jobs, list)
-        jobs[0]["summary"] = summary
-        jobs[0]["reasons"] = [reason] if reason else []
-        jobs[0]["details"]["now_playing"] = {
-            "artist_name": track,
-            "track_name": track,
-            "release_name": track,
-        }
-        jobs[1]["details"]["output_dir"] = path
-        jobs[2]["details"]["paths"] = [path]
-        jobs[3]["summary"] = summary
-        jobs[3]["reasons"] = [reason] if reason else []
+        jobs[0]["details"]["output_dir"] = path
+        jobs[1]["details"]["paths"] = [path]
+        jobs[2]["summary"] = summary
+        jobs[2]["reasons"] = [reason] if reason else []
         html = amt_status_html.render_html(state)
         self.assertEqual(html.count("<style>"), 1)
         self.assertEqual(html.count("</style>"), 1)

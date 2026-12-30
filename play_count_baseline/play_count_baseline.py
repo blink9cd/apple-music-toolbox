@@ -109,7 +109,8 @@ Exit codes:
   0    baseline written/submitted, skipped cleanly under --if-running, installed,
        uninstalled, or status healthy
   1    refused or needs attention (library changed, short batch, unparsed row, schema
-       or read-back failure, stale submission, pending backlog, or runner mismatch)
+       or read-back failure, store 4xx rejection, stale submission, pending backlog,
+       or runner mismatch)
   2    cannot start or run (non-macOS, invalid options, target exists or lies inside a
        git tree, missing contract extra, Music.app not running, AppleScript error,
        missing config, or write/launchd error)
@@ -148,14 +149,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--submit",
         action="store_true",
-        default=False,
+        default=None,
         help="Submit the baseline to the local listensmith store over loopback HTTP, "
         "skipping unchanged snapshots and spooling offline when the store is down.",
     )
     parser.add_argument(
         "--if-running",
         action="store_true",
-        default=False,
+        default=None,
         help="Exit 0 cleanly with a notice when Music.app is not running.",
     )
     parser.add_argument(
@@ -182,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--remove-config",
         action="store_true",
-        default=False,
+        default=None,
         help="In uninstall mode, also remove the saved schedule config file.",
     )
     return parser
@@ -237,6 +238,7 @@ def _run_install(args: argparse.Namespace, wiring: Wiring, prog: str) -> int:
         else launchd_agent.real_launchctl()
     )
     try:
+        baseline_schedule.validate_config(config)
         runner_exe = baseline_schedule.locate_runner(
             runner_script, python_exe, script_path, run=wiring.run
         )
@@ -344,7 +346,12 @@ def main(argv: Sequence[str] | None = None, *, wiring: Wiring | None = None) -> 
             baseline_export.notice(stream, f"  {detail}")
         return EXIT_REFUSED
     except KeyboardInterrupt:
-        baseline_export.notice(stream, f"{prog}: interrupted; nothing written")
+        detail = (
+            "interrupted; nothing written"
+            if args.mode == "export" and not args.submit
+            else "interrupted; state may be incomplete"
+        )
+        baseline_export.notice(stream, f"{prog}: {detail}")
         return EXIT_INTERRUPTED
     except baseline_export.InterruptedUnconfirmed:
         baseline_export.notice(

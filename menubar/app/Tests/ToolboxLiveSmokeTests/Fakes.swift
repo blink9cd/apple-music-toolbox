@@ -102,7 +102,6 @@ struct Scratch: ~Copyable {
 
   var stateFilePath: String { folder.appendingPathComponent("state.json").path }
   var statusHTMLPath: String { folder.appendingPathComponent("status.html").path }
-  var scrobblerLogPath: String { folder.appendingPathComponent("err.log").path }
   var watchFilePath: String { folder.appendingPathComponent("watched.json").path }
 
   func write(_ text: String, to path: String) throws {
@@ -116,7 +115,6 @@ struct Scratch: ~Copyable {
       menubarScript: folder.appendingPathComponent("menubar.py").path,
       stateFile: stateFilePath,
       statusHTML: statusHTMLPath,
-      scrobblerLog: scrobblerLogPath,
       watchPaths: [watchFilePath])
   }
 }
@@ -155,7 +153,6 @@ func makeState(
   let state = AppState(
     settings: settings,
     fallbackDataDir: scratch.folder.path,
-    fallbackScrobblerLog: scratch.scrobblerLogPath,
     seams: seams)
   return StateHarness(
     state: state, runner: runner, clock: clock, recorder: recorder,

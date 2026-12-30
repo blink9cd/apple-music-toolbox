@@ -467,6 +467,17 @@ class PendingHardeningTest(unittest.TestCase):
             ):
                 baseline_pending.open_pending_session(self.state_dir)
 
+    def test_spool_rejects_body_exceeding_max_pending_bytes(self) -> None:
+        with mock.patch.object(bs, "MAX_PENDING_BYTES", 32):
+            with self.assertRaises(OSError) as caught:
+                bs._spool_pending(self.state_dir, b"x" * 64, 1793100000.0)
+            self.assertEqual(caught.exception.errno, errno.EFBIG)
+            result = bs._spool_result(
+                self.state_dir, b"x" * 64, 1793100000.0, drained=0
+            )
+        self.assertFalse(result.queued)
+        self.assertEqual(result.error, "pending baseline snapshot exceeds size limit")
+
 
 if __name__ == "__main__":
     unittest.main()

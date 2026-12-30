@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from http.client import HTTPMessage
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path
 from typing import IO, Final
 
@@ -49,6 +49,10 @@ DEFAULT_TIMEOUT_S: Final = 30.0
 #: Byte caps for careful reads of small config/token/state files and HTTP bodies.
 _MAX_TOKEN_BYTES: Final = 4096
 _MAX_CONFIG_BYTES: Final = 64 * 1024
+#: Maximum number of pending baseline snapshots kept in the offline spool.
+MAX_PENDING_FILES: Final = 64
+#: Maximum total byte size of all pending snapshots in the offline spool (128 MiB).
+MAX_PENDING_TOTAL_BYTES: Final = 128 * 1024 * 1024
 _MAX_STATE_BYTES: Final = 64 * 1024
 _MAX_RESPONSE_BYTES: Final = 64 * 1024
 #: Byte cap for spooled pending baseline snapshots (matches baseline_export readback).
@@ -70,6 +74,7 @@ class SubmitResult:
     queued: bool
     drained: int
     error: str | None
+    rejected: bool = False
 
 
 def tracks_digest(document: Mapping[str, object]) -> str:
@@ -82,13 +87,7 @@ def tracks_digest(document: Mapping[str, object]) -> str:
 
 def default_state_dir(home: Path) -> Path:
     """Default state and pending-spool directory under *home*."""
-    return (
-        home
-        / "Library"
-        / "Application Support"
-        / "apple_music_toolbox"
-        / "play_count_baseline"
-    )
+    return home / "Library/Application Support/apple_music_toolbox/play_count_baseline"
 
 
 def default_token_path(home: Path) -> Path:
@@ -145,70 +144,22 @@ def real_post(
     )
     try:
         with opener.open(req, timeout=timeout) as resp:
-            status = int(resp.status)
             text = resp.read(_MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
-            return status, text
+            return int(resp.status), text
     except urllib.error.HTTPError as exc:
         with exc:
             try:
                 text = exc.read(_MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
-            except OSError:
+            except (OSError, HTTPException):
                 text = ""
             return int(exc.code), text
+    except HTTPException as exc:
+        raise urllib.error.URLError(exc) from exc
 
 
 def _ensure_private_dir(path: Path) -> None:
     """Create *path* and missing parents at 0700 without following links."""
-    if sys.platform == "win32":  # pragma: only-on win32
-        target = Path(os.path.abspath(path))
-        candidate = target
-        while candidate != candidate.parent:
-            try:
-                info = candidate.lstat()
-            except FileNotFoundError:
-                candidate = candidate.parent
-                continue
-            if atomic_write.is_link_like(
-                info.st_mode, getattr(info, "st_file_attributes", 0)
-            ):
-                raise OSError(errno.ELOOP, "symbolic link refused", str(candidate))
-            candidate = candidate.parent
-        target.mkdir(parents=True, exist_ok=True, mode=_PRIVATE_DIR_MODE)
-        return
-    else:  # pragma: only-on posix
-        target = Path(os.path.abspath(path))
-        if target == target.parent:  # pragma: no cover - filesystem root
-            return
-        base = target.parent
-        names = [target.name]
-        while not os.path.lexists(base) and base != base.parent:
-            names.insert(0, base.name)
-            base = base.parent
-        parent_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        current = base
-        try:
-            for name in names:
-                current = current / name
-                try:
-                    os.mkdir(name, _PRIVATE_DIR_MODE, dir_fd=parent_fd)
-                except FileExistsError:
-                    pass
-                child_fd = os.open(
-                    name,
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC,
-                    dir_fd=parent_fd,
-                )
-                os.close(parent_fd)
-                parent_fd = child_fd
-                info = os.fstat(parent_fd)
-                if info.st_uid != os.getuid():
-                    raise PermissionError(
-                        errno.EPERM, "directory is owned by another user", str(current)
-                    )
-                if stat.S_IMODE(info.st_mode) & ~_PRIVATE_DIR_MODE:
-                    os.fchmod(parent_fd, _PRIVATE_DIR_MODE)
-        finally:
-            os.close(parent_fd)
+    baseline_pending.ensure_private_dir(path, mode=_PRIVATE_DIR_MODE)
 
 
 def _read_token(token_path: Path) -> str | None:
@@ -265,9 +216,18 @@ def _write_state(state_dir: Path, digest: str, success_at: int) -> None:
 
 def _spool_pending(state_dir: Path, body: bytes, timestamp: float) -> Path:
     """Atomically create a new spooled snapshot under ``state_dir/pending/`` at mode 0600."""
+    if len(body) > MAX_PENDING_BYTES:
+        raise OSError(errno.EFBIG, "pending baseline snapshot exceeds size limit")
     _ensure_private_dir(state_dir)
     pending_dir = state_dir / "pending"
     _ensure_private_dir(pending_dir)
+    existing = sorted(pending_dir.glob("*.json"))
+    total_bytes = sum(path.lstat().st_size for path in existing)
+    if (
+        len(existing) >= MAX_PENDING_FILES
+        or total_bytes + len(body) > MAX_PENDING_TOTAL_BYTES
+    ):
+        raise OSError(errno.ENOSPC, "pending baseline spool is full")
     stamp_ms = int(timestamp * 1000)
     for seq in range(1000):
         name = f"{stamp_ms:013d}-{seq:03d}.json"
@@ -286,13 +246,19 @@ def _spool_result(
     """Spool *body* to `pending/` and return a `SubmitResult` without raising `OSError`."""
     try:
         _spool_pending(state_dir, body, timestamp)
-    except OSError:
+    except OSError as error:
+        if error.errno == errno.ENOSPC:
+            message = "pending baseline spool is full"
+        elif error.errno == errno.EFBIG:
+            message = "pending baseline snapshot exceeds size limit"
+        else:
+            message = "could not spool pending baseline snapshot"
         return SubmitResult(
             submitted=False,
             unchanged=False,
             queued=False,
             drained=drained,
-            error="could not spool pending baseline snapshot",
+            error=message,
         )
     return SubmitResult(
         submitted=False,
@@ -303,13 +269,49 @@ def _spool_result(
     )
 
 
+def _spool_if_changed(
+    state_dir: Path,
+    body: bytes,
+    digest: str,
+    last_hash: str | None,
+    session: baseline_pending.PendingSession,
+    timestamp: float,
+    *,
+    drained: int,
+) -> SubmitResult:
+    """Skip spooling when *digest* matches `last_hash` or the latest pending snapshot."""
+    if digest == last_hash:
+        return SubmitResult(
+            submitted=False,
+            unchanged=True,
+            queued=False,
+            drained=drained,
+            error=None,
+        )
+    names = session.list_json_names()
+    if names:
+        try:
+            latest_body = session.read_json(names[-1], max_bytes=MAX_PENDING_BYTES)
+        except OSError:
+            latest_body = b""
+        if latest_body and _digest_of_bytes(latest_body) == digest:
+            return SubmitResult(
+                submitted=False,
+                unchanged=True,
+                queued=False,
+                drained=drained,
+                error=None,
+            )
+    return _spool_result(state_dir, body, timestamp, drained=drained)
+
+
 def _digest_of_bytes(payload: bytes) -> str | None:
     """Compute `tracks_digest` from a serialized baseline JSON payload, if valid."""
     try:
         parsed = json.loads(payload.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
-    if isinstance(parsed, dict) and "tracks" in parsed:
+    if isinstance(parsed, dict) and isinstance(parsed.get("tracks"), list):
         return tracks_digest(parsed)
     return None
 
@@ -385,8 +387,26 @@ def submit_baseline(
             try:
                 status, _resp = post(url, headers, pending_body, DEFAULT_TIMEOUT_S)
             except OSError:
-                return _spool_result(state_dir, body, clock(), drained=drained)
+                return _spool_if_changed(
+                    state_dir,
+                    body,
+                    digest,
+                    last_hash,
+                    session,
+                    clock(),
+                    drained=drained,
+                )
             if status in (200, 201):
+                try:
+                    session.unlink_json(pending_name)
+                except OSError:
+                    return SubmitResult(
+                        submitted=False,
+                        unchanged=False,
+                        queued=False,
+                        drained=drained,
+                        error="could not remove drained pending baseline snapshot",
+                    )
                 pending_digest = _digest_of_bytes(pending_body)
                 if pending_digest is not None:
                     last_hash = pending_digest
@@ -400,16 +420,6 @@ def submit_baseline(
                             drained=drained,
                             error="could not write baseline state",
                         )
-                try:
-                    session.unlink_json(pending_name)
-                except OSError:
-                    return SubmitResult(
-                        submitted=False,
-                        unchanged=False,
-                        queued=False,
-                        drained=drained,
-                        error="could not remove drained pending baseline snapshot",
-                    )
                 drained += 1
             elif 400 <= status < 500:
                 return SubmitResult(
@@ -418,9 +428,18 @@ def submit_baseline(
                     queued=False,
                     drained=drained,
                     error=f"store rejected pending baseline with HTTP {status}",
+                    rejected=True,
                 )
             else:
-                return _spool_result(state_dir, body, clock(), drained=drained)
+                return _spool_if_changed(
+                    state_dir,
+                    body,
+                    digest,
+                    last_hash,
+                    session,
+                    clock(),
+                    drained=drained,
+                )
 
     if digest == last_hash:
         return SubmitResult(
@@ -461,6 +480,7 @@ def submit_baseline(
             queued=False,
             drained=drained,
             error=f"store rejected baseline with HTTP {status}",
+            rejected=True,
         )
 
     return _spool_result(state_dir, body, clock(), drained=drained)

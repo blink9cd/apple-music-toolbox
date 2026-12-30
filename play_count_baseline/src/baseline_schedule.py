@@ -8,10 +8,7 @@ POSIX) and read back without following symbolic links.
 
 from __future__ import annotations
 
-import errno
 import json
-import os
-import stat
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -35,6 +32,7 @@ sys.path += [
 ]
 
 import atomic_write  # noqa: E402 - import follows the sys.path bootstrap above
+import baseline_pending  # noqa: E402 - import follows the sys.path bootstrap above
 import baseline_submit  # noqa: E402 - import follows the sys.path bootstrap above
 import launchd_agent  # noqa: E402 - import follows the sys.path bootstrap above
 import os_schedule_gen  # noqa: E402 - import follows the sys.path bootstrap above
@@ -118,63 +116,17 @@ def _require_int(
 
 def _ensure_private_dir(folder: Path) -> None:
     """Create *folder* and missing parents at 0700 without following links."""
-    if sys.platform == "win32":  # pragma: only-on win32
-        target = Path(os.path.abspath(folder))
-        candidate = target
-        while candidate != candidate.parent:
-            try:
-                info = candidate.lstat()
-            except FileNotFoundError:
-                candidate = candidate.parent
-                continue
-            if atomic_write.is_link_like(
-                info.st_mode, getattr(info, "st_file_attributes", 0)
-            ):
-                raise OSError(errno.ELOOP, "symbolic link refused", str(candidate))
-            candidate = candidate.parent
-        target.mkdir(mode=CONFIG_DIR_MODE, parents=True, exist_ok=True)
-        return
-    else:  # pragma: only-on posix
-        target = Path(os.path.abspath(folder))
-        if target == target.parent:  # pragma: no cover - filesystem root
-            return
-        base = target.parent
-        names = [target.name]
-        while not os.path.lexists(base) and base != base.parent:
-            names.insert(0, base.name)
-            base = base.parent
-        parent_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        current = base
-        try:
-            for name in names:
-                current = current / name
-                try:
-                    os.mkdir(name, CONFIG_DIR_MODE, dir_fd=parent_fd)
-                except FileExistsError:
-                    pass
-                child_fd = os.open(
-                    name,
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC,
-                    dir_fd=parent_fd,
-                )
-                os.close(parent_fd)
-                parent_fd = child_fd
-                info = os.fstat(parent_fd)
-                if info.st_uid != os.getuid():
-                    raise PermissionError(
-                        errno.EPERM, "directory is owned by another user", str(current)
-                    )
-                if stat.S_IMODE(info.st_mode) & ~CONFIG_DIR_MODE:
-                    os.fchmod(parent_fd, CONFIG_DIR_MODE)
-        finally:
-            os.close(parent_fd)
+    baseline_pending.ensure_private_dir(folder, mode=CONFIG_DIR_MODE)
 
 
-def _validate_config(config: ScheduleConfig) -> None:
+def validate_config(config: ScheduleConfig) -> None:
     """Validate every field of *config*, raising :class:`ScheduleError` if invalid."""
     _require_int(config.hour, name="hour", minimum=0, maximum=23)
     _require_int(config.minute, name="minute", minimum=0, maximum=59)
     _require_int(config.max_age_days, name="max_age_days", minimum=1)
+
+
+_validate_config = validate_config
 
 
 def save_config(path: Path, config: ScheduleConfig) -> None:

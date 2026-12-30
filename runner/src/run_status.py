@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+import stat
 import subprocess
 from pathlib import Path
 from typing import Final
@@ -179,11 +180,28 @@ def _emit_status(
     return code
 
 
+def _bundle_lstat(path: Path) -> tuple[bool, bool]:
+    """Return ``(exists, is_link_or_not_dir)`` for *path* without following links."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False, False
+    except OSError:
+        # Treat unreadable or non-ENOENT stat errors as present so status proceeds
+        # to the signer/codesign check instead of reporting the runner not installed.
+        return True, False
+    is_link = atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    )
+    return True, is_link or not stat.S_ISDIR(info.st_mode)
+
+
 def status(host: Host, layout: RunLayout, *, output_format: str = "text") -> int:
     """Print the installed app's verdict; 2 not installed, 1 attention, 75 late, or 0."""
     paths = layout.paths(host.home)
     name = layout.display_name
-    if not paths.app_bundle.exists():
+    bundle_exists, bundle_not_real_dir = _bundle_lstat(paths.app_bundle)
+    if not bundle_exists:
         msg = "Runner is not installed; install it from the Toolbox app"
         return _emit_status(
             host,
@@ -202,18 +220,21 @@ def status(host: Host, layout: RunLayout, *, output_format: str = "text") -> int
     reasons: list[str] = []
     late: list[str] = []
     allowlist: run_allowlist.Allowlist | None = None
-    try:
-        allowlist = _trusted_allowlist(host, paths)
-    except _Untrusted as error:
-        reasons.append(str(error))
-    except CheckTimedOut as error:
-        late.append(str(error))
-        # Read only to refuse: a list no job could start by is wrong whoever signed it,
-        # so a slow codesign must not hide it. Nothing in it is trusted or shown.
+    if bundle_not_real_dir:
+        reasons.append(f"{paths.app_bundle} is a symbolic link or not a directory")
+    else:
         try:
-            installed_allowlist(paths.app_bundle)
-        except Refused as refusal:
-            reasons.append(str(refusal))
+            allowlist = _trusted_allowlist(host, paths)
+        except _Untrusted as error:
+            reasons.append(str(error))
+        except CheckTimedOut as error:
+            late.append(str(error))
+            # Read only to refuse: a list no job could start by is wrong whoever signed it,
+            # so a slow codesign must not hide it. Nothing in it is trusted or shown.
+            try:
+                installed_allowlist(paths.app_bundle)
+            except Refused as refusal:
+                reasons.append(str(refusal))
     if paths.legacy_bundle != paths.app_bundle:
         legacy = app_location.legacy_reason(
             paths.legacy_bundle,
@@ -311,10 +332,13 @@ def locate(
     the allowlist, still checked then, holds nothing against the two paths.
     """
     paths = layout.paths(host.home)
-    if not paths.app_bundle.exists():
+    bundle_exists, bundle_not_real_dir = _bundle_lstat(paths.app_bundle)
+    if not bundle_exists:
         raise Refused(
             f"{layout.display_name} is not installed; run {host.script.name} install"
         )
+    if bundle_not_real_dir:
+        raise Refused("the runner app bundle is a symbolic link or not a directory")
     try:
         code = _verify_exit(host, paths, codesign_timeout)
     except CheckTimedOut:

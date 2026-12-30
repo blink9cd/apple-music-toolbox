@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -139,6 +140,65 @@ class DeadHolderTest(unittest.TestCase):
                 amt_lock.refresh_lock(owned_dir),
             ):
                 self.fail("foreign-owned lock must be refused")
+
+
+class PrivateDirAnchorTest(unittest.TestCase):
+    """POSIX anchor resolution and directory ownership/mode guards in `amt_lock`."""
+
+    def test_private_dir_anchor_and_open_private_dir_errors(self) -> None:
+        if sys.platform == "win32":
+            raise unittest.SkipTest("POSIX-only directory checks")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(Path, "home", return_value=Path("/nonexistent_amt_home")),
+        ):
+            root = Path(tmp)
+            real_tmp = (root / "real_tmp").resolve()
+            real_tmp.mkdir()
+            link_tmp = root / "link_tmp"
+            link_tmp.symlink_to(real_tmp)
+            with mock.patch.object(tempfile, "gettempdir", return_value=str(link_tmp)):
+                self.assertEqual(
+                    amt_lock._private_dir_anchor(real_tmp / "sub"),
+                    (real_tmp, ("sub",)),
+                )
+                self.assertEqual(
+                    amt_lock._private_dir_anchor(link_tmp / "sub"),
+                    (real_tmp, ("sub",)),
+                )
+                self.assertEqual(
+                    amt_lock._private_dir_anchor(Path("/opt/amt_anchor_probe/sub")),
+                    (Path("/"), ("opt", "amt_anchor_probe", "sub")),
+                )
+
+            leaf = root / "leaf_owned"
+            leaf.mkdir(mode=0o700)
+            leaf_stat = leaf.stat()
+            real_fstat = os.fstat
+
+            def foreign_leaf_fstat(fd: int) -> os.stat_result:
+                info = real_fstat(fd)
+                if (info.st_dev, info.st_ino) == (leaf_stat.st_dev, leaf_stat.st_ino):
+                    vals = list(info)
+                    vals[stat.ST_UID] = os.getuid() + 1
+                    return os.stat_result(vals)
+                return info
+
+            with (
+                mock.patch.object(os, "fstat", side_effect=foreign_leaf_fstat),
+                self.assertRaisesRegex(
+                    PermissionError, "state folder is owned by another user"
+                ),
+            ):
+                amt_lock._open_private_dir(leaf)
+
+            wide = root / "wide_parent"
+            wide.mkdir(mode=0o700)
+            os.chmod(wide, 0o775)
+            with self.assertRaisesRegex(
+                PermissionError, "parent directory is group or world writable"
+            ):
+                amt_lock._open_private_dir(wide / "child")
 
 
 if __name__ == "__main__":

@@ -80,17 +80,16 @@ class LocateTest(unittest.TestCase):
 
     def test_another_interpreter_is_refused(self) -> None:
         self.kit.install_app()
-        self.assertEqual(
-            self.refusal(python=fx.OTHER_PYTHON),
-            f"not in the runner's allowlist: {fx.OTHER_PYTHON}",
-        )
+        message = self.refusal(python=fx.OTHER_PYTHON)
+        self.assertEqual(message, "the interpreter is not in the runner's allowlist")
+        self.assertNotIn(fx.OTHER_PYTHON, message)
 
     def test_another_script_is_refused(self) -> None:
         self.kit.install_app()
         other = str(self.kit.checkout / "elsewhere.py")
-        self.assertEqual(
-            self.refusal(script=other), f"not in the runner's allowlist: {other}"
-        )
+        message = self.refusal(script=other)
+        self.assertEqual(message, "the script is not in the runner's allowlist")
+        self.assertNotIn(other, message)
 
     def test_a_bundle_with_no_allowlist_is_refused(self) -> None:
         self.kit.install_app(info={"CFBundleExecutable": "runner"})

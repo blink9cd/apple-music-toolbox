@@ -10,7 +10,6 @@
   "settings_file": "Library/Application Support/apple_music_toolbox/menubar/settings.json",
   "signing_config": ".config/swift_gate/signing.toml",
   "launch_agents_dir": "Library/LaunchAgents",
-  "scrobbler_label": "local.listensmith.scrobbler",
   "curation_label": "local.music-curation-export.daily",
   "backup_label": "local.music-backup-check.daily",
   "baseline_label": "local.music-play-count-baseline.daily"

@@ -117,70 +117,72 @@ struct PlantedPython {
   }
 }
 
-@Suite(.serialized) struct LiveEnvironmentTests {
-  @Test(.enabled(if: liveSwitchOn))
-  func plantedPythonCodeRunsWhenNothingScrubsTheEnvironment() throws {
-    // The control: without it, the next test's absent markers would prove nothing.
-    let plant = try PlantedPython()
-    defer { plant.remove() }
-    #expect(try plant.runUnscrubbed(plant.planted) == 0)
-    #expect(plant.ran(plant.startupMarker))
-    #expect(plant.ran(plant.siteMarker))
-    #expect(plant.ran(plant.interpreterMarker))
-  }
+extension RunnerLiveSuite {
+  @Suite struct LiveEnvironmentTests {
+    @Test(.enabled(if: liveSwitchOn))
+    func plantedPythonCodeRunsWhenNothingScrubsTheEnvironment() throws {
+      // The control: without it, the next test's absent markers would prove nothing.
+      let plant = try PlantedPython()
+      defer { plant.remove() }
+      #expect(try plant.runUnscrubbed(plant.planted) == 0)
+      #expect(plant.ran(plant.startupMarker))
+      #expect(plant.ran(plant.siteMarker))
+      #expect(plant.ran(plant.interpreterMarker))
+    }
 
-  @Test(.enabled(if: liveSwitchOn))
-  func aChildStartedWithAPlantedPythonStartupDoesNotRunIt() throws {
-    let plant = try PlantedPython()
-    defer { plant.remove() }
-    let (code, reported) = PlantedPython.runThroughRunner(
-      script: plant.script.path, environment: plant.planted)
-    #expect(code == 0)
-    #expect(reported.isEmpty)
-    // The interpreter did start under the scrubbed environment, so the absent markers
-    // below mean it ran nothing planted, not that it never ran.
-    #expect(plant.ran(plant.interpreterMarker))
-    #expect(!plant.ran(plant.startupMarker))
-    #expect(!plant.ran(plant.siteMarker))
-  }
+    @Test(.enabled(if: liveSwitchOn))
+    func aChildStartedWithAPlantedPythonStartupDoesNotRunIt() throws {
+      let plant = try PlantedPython()
+      defer { plant.remove() }
+      let (code, reported) = PlantedPython.runThroughRunner(
+        script: plant.script.path, environment: plant.planted)
+      #expect(code == 0)
+      #expect(reported.isEmpty)
+      // The interpreter did start under the scrubbed environment, so the absent markers
+      // below mean it ran nothing planted, not that it never ran.
+      #expect(plant.ran(plant.interpreterMarker))
+      #expect(!plant.ran(plant.startupMarker))
+      #expect(!plant.ran(plant.siteMarker))
+    }
 
-  @Test(.enabled(if: liveSwitchOn))
-  func theAllowedVariablesReachTheChildAndNoOthers() throws {
-    let plant = try PlantedPython()
-    defer { plant.remove() }
-    let check = plant.folder.appendingPathComponent("check.sh")
-    // Exit 0 only when HOME and LC_ALL arrived as set and the other two did not arrive.
-    try PlantedPython.write(
-      """
-      test "$HOME" = "\(plant.folder.path)" || exit 10
-      test "$LC_ALL" = "C" || exit 11
-      test -z "${PYTHONPATH+set}" || exit 12
-      test -z "${RUNNER_LIVE_PROBE+set}" || exit 13
-      exit 0
+    @Test(.enabled(if: liveSwitchOn))
+    func theAllowedVariablesReachTheChildAndNoOthers() throws {
+      let plant = try PlantedPython()
+      defer { plant.remove() }
+      let check = plant.folder.appendingPathComponent("check.sh")
+      // Exit 0 only when HOME and LC_ALL arrived as set and the other two did not arrive.
+      try PlantedPython.write(
+        """
+        test "$HOME" = "\(plant.folder.path)" || exit 10
+        test "$LC_ALL" = "C" || exit 11
+        test -z "${PYTHONPATH+set}" || exit 12
+        test -z "${RUNNER_LIVE_PROBE+set}" || exit 13
+        exit 0
 
-      """, to: check)
-    let sent = ["HOME=\(plant.folder.path)", "LC_ALL=C", "PYTHONPATH=/x", "RUNNER_LIVE_PROBE=1"]
-    let (code, _) = PlantedPython.runThroughRunner(script: check.path, environment: sent)
-    #expect(code == 0)
-  }
+        """, to: check)
+      let sent = ["HOME=\(plant.folder.path)", "LC_ALL=C", "PYTHONPATH=/x", "RUNNER_LIVE_PROBE=1"]
+      let (code, _) = PlantedPython.runThroughRunner(script: check.path, environment: sent)
+      #expect(code == 0)
+    }
 
-  @Test(.enabled(if: liveSwitchOn))
-  func anAllowedValueThatIsNotUTF8ReachesTheChildByteForByte() throws {
-    let plant = try PlantedPython()
-    defer { plant.remove() }
-    let out = plant.folder.appendingPathComponent("value")
-    let echo = plant.folder.appendingPathComponent("echo.sh")
-    try PlantedPython.write("printf %s \"$LC_RUNNER_BYTES\" > \"\(out.path)\"\n", to: echo)
-    // 0xFF and a lone continuation byte: decoding them as UTF-8 would replace both.
-    let value: [UInt8] = [0xFF, 0x80, 0x41]
-    // Set in this process, so the value also passes through `inheritedEnvironment`.
-    let cValue = value.map { CChar(bitPattern: $0) } + [0]
-    #expect(setenv("LC_RUNNER_BYTES", cValue, 1) == 0)
-    defer { unsetenv("LC_RUNNER_BYTES") }
-    let inherited = PosixSpawner.inheritedEnvironment()
-    #expect(inherited.contains(Array("LC_RUNNER_BYTES=".utf8) + value))
-    let (code, _) = PlantedPython.runThroughRunner(script: echo.path, rawEnvironment: inherited)
-    #expect(code == 0)
-    #expect(try Array(Data(contentsOf: out)) == value)
+    @Test(.enabled(if: liveSwitchOn))
+    func anAllowedValueThatIsNotUTF8ReachesTheChildByteForByte() throws {
+      let plant = try PlantedPython()
+      defer { plant.remove() }
+      let out = plant.folder.appendingPathComponent("value")
+      let echo = plant.folder.appendingPathComponent("echo.sh")
+      try PlantedPython.write("printf %s \"$LC_RUNNER_BYTES\" > \"\(out.path)\"\n", to: echo)
+      // 0xFF and a lone continuation byte: decoding them as UTF-8 would replace both.
+      let value: [UInt8] = [0xFF, 0x80, 0x41]
+      // Set in this process, so the value also passes through `inheritedEnvironment`.
+      let cValue = value.map { CChar(bitPattern: $0) } + [0]
+      #expect(setenv("LC_RUNNER_BYTES", cValue, 1) == 0)
+      defer { unsetenv("LC_RUNNER_BYTES") }
+      let inherited = PosixSpawner.inheritedEnvironment()
+      #expect(inherited.contains(Array("LC_RUNNER_BYTES=".utf8) + value))
+      let (code, _) = PlantedPython.runThroughRunner(script: echo.path, rawEnvironment: inherited)
+      #expect(code == 0)
+      #expect(try Array(Data(contentsOf: out)) == value)
+    }
   }
 }

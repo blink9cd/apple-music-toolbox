@@ -41,6 +41,7 @@ public final class SignalForwarder: @unchecked Sendable {
       source.resume()
       lock.withLock { sources.append(source) }
       guard registered.wait(timeout: .now() + Self.registrationTimeout) == .success else {
+        errno = ETIMEDOUT
         return false
       }
       let old = signal(number, SIG_IGN)

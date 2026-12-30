@@ -41,26 +41,25 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_amt_install.py": 9,
     "test_amt_switch.py": 14,
     "test_amt_status.py": 13,
-    "test_amt_collect.py": 8,
+    "test_amt_collect.py": 7,
     "test_amt_collect_held.py": 1,
     "test_amt_snapshots.py": 3,
     "test_amt_slow.py": 15,
-    "test_amt_lock.py": 4,
+    "test_amt_lock.py": 6,
     "test_amt_limits.py": 4,
-    "test_amt_status_html.py": 10,
-    "test_amt_refused.py": 8,
-    "test_amt_config.py": 6,
+    "test_amt_status_html.py": 9,
+    "test_amt_config.py": 5,
     "test_amt_doctor.py": 3,
     "test_amt_workflows.py": 8,
     "test_amt_workflows_extra.py": 1,
-    "test_amt_cli.py": 20,
+    "test_amt_cli.py": 18,
     "test_amt_cli_hardening.py": 3,
     "test_amt_cli_lifecycle.py": 3,
     "test_amt_lifecycle.py": 5,
     "test_amt_lifecycle_extra.py": 4,
     "test_amt_samples.py": 4,
     "test_amt_problems.py": 10,
-    "test_amt_set_aside.py": 7,
+    "test_menubar_hardening.py": 4,
 }
 
 
@@ -121,7 +120,6 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("(default: False)", text)
         defaults = menubar.build_parser().parse_args(["--mode", "version"])
         self.assertIsNone(defaults.secure_timestamp)
-        self.assertIsNone(defaults.all)
 
 
 class RealHostTest(unittest.TestCase):

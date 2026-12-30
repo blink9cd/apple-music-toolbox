@@ -60,7 +60,7 @@ class StatusResult:
     healthy: str = ""
 
     def as_json(self) -> dict[str, object]:
-        """The object the scrobbler's `status --json` shares, without rows.
+        """The shared `status_report` JSON object, without rows.
 
         A tray shows it, and sends no one to a terminal, so a text that names a command is
         told in plain words; its cause is as it was.
@@ -128,12 +128,14 @@ def runner_check(
 def _folder_fault(folder: Path) -> str | None:
     """Why the output folder cannot be used, or None."""
     try:
-        mode = folder.lstat().st_mode
+        info = folder.lstat()
     except OSError:
         return "output directory is missing"
-    if stat.S_ISLNK(mode):
+    if atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0) or 0
+    ):
         return "output directory is a symbolic link"
-    return None if stat.S_ISDIR(mode) else "output directory is missing"
+    return None if stat.S_ISDIR(info.st_mode) else "output directory is missing"
 
 
 def _is_valid(path: Path) -> bool | None:
@@ -155,9 +157,8 @@ def _snapshot_result(
     """What the newest snapshot says of the export."""
     try:
         latest = curation_store.latest_snapshot(config.output_dir)
-    except curation_store.StoreError as error:
-        text = f"cannot scan snapshots: {error}"
-        found = _problem(CANNOT_JUDGE, SNAPSHOT, text)
+    except curation_store.StoreError:
+        found = _problem(CANNOT_JUDGE, SNAPSHOT, "cannot scan snapshots")
         return StatusResult((found,), frozenset({SNAPSHOT}))
     if latest is None:
         return StatusResult(
@@ -169,7 +170,7 @@ def _snapshot_result(
         fault = "is unreadable or symlinked" if valid is None else "failed validation"
         text = f"latest snapshot {taken} {fault}"
         return StatusResult((_problem(NEEDS_ATTENTION, SNAPSHOT, text),))
-    age, most = (today - latest.snapshot_date).days, config.max_age_days
+    age, most = max(0, (today - latest.snapshot_date).days), config.max_age_days
     if age > most:
         text = f"latest snapshot {taken} is {age}d old (max {most}d)"
         # Its own date, not its age: a day older is no new problem.

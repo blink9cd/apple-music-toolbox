@@ -19,6 +19,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import recently_added
 from recently_added import AlbumRef, newest_albums_from_music
@@ -275,7 +276,31 @@ class NewestAlbumsFromMusicTest(unittest.TestCase):
             return _completed(0, "")
 
         newest_albums_from_music(1, run=run, timeout=2.5)
-        self.assertEqual(seen, [2.5, 2.5])
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0], 2.5)
+        self.assertGreater(seen[1], 0.0)
+        self.assertLessEqual(seen[1], 2.5)
+
+    def test_non_positive_count_returns_empty(self) -> None:
+        sample = "2025-01-01T00:00:00\tArtist\tAlbum\n"
+        self.assertEqual(
+            recently_added._rank_albums(sample, 0, today=dt.date(2025, 1, 2)), []
+        )
+        self.assertEqual(
+            recently_added._rank_albums(sample, -3, today=dt.date(2025, 1, 2)), []
+        )
+
+    def test_expired_deadline_after_probe_returns_empty(self) -> None:
+        seen: list[float] = []
+
+        def run(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            seen.append(timeout)
+            return _completed(0, "true\n")
+
+        ticks = iter([100.0, 200.0])
+        with mock.patch.object(recently_added.time, "monotonic", side_effect=ticks):
+            self.assertEqual(newest_albums_from_music(1, run=run, timeout=5.0), [])
+        self.assertEqual(len(seen), 1)
 
     def test_the_command_invokes_osascript(self) -> None:
         seen: list[list[str]] = []

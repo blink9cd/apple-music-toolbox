@@ -4,6 +4,7 @@
 //
 // Excluded from coverage as a real-host seam: SwiftUI and AppKit lifecycle only.
 import AppKit
+import MenubarKitCore
 import MenubarKitViews
 import SwiftUI
 import ToolboxLive
@@ -18,16 +19,25 @@ private final class AppleMusicToolboxAppDelegate: NSObject, NSApplicationDelegat
   var openStandaloneMenu: (@MainActor () -> Void)?
   private let fallbackMenuWindow = StandaloneMenuWindowController()
 
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    guard !LaunchContext.isLaunchAgent() else { return }
+    showStandaloneMenu()
+  }
+
   func applicationShouldHandleReopen(
     _ sender: NSApplication, hasVisibleWindows flag: Bool
   ) -> Bool {
+    showStandaloneMenu()
+    return true
+  }
+
+  private func showStandaloneMenu() {
     if let openStandaloneMenu {
       openStandaloneMenu()
-      NSApplication.shared.activate(ignoringOtherApps: true)
+      NSApp.activate()
     } else {
       fallbackMenuWindow.show { MenuView(state: state) }
     }
-    return true
   }
 }
 
